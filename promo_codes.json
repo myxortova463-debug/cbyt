@@ -5,8 +5,10 @@
     "cards": [],
     "vip_days": 2,
     "activations": 50,
-    "used": 0,
-    "used_by": [],
+    "used": 1,
+    "used_by": [
+      6200621395
+    ],
     "youtuber": false,
     "expires_at": null,
     "time_from": null,
