@@ -1,0 +1,15 @@
+{
+  "ОТКРЫТИЕ": {
+    "coins": 1600,
+    "exp": 500,
+    "cards": [],
+    "vip_days": 2,
+    "activations": 50,
+    "used": 0,
+    "used_by": [],
+    "youtuber": false,
+    "expires_at": null,
+    "time_from": null,
+    "time_to": null
+  }
+}
