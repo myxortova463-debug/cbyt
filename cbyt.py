@@ -82,6 +82,9 @@ UPGRADES_FILE        = "user_upgrades.json"
 UPGRADE_COSTS_FILE   = "upgrade_costs.json"
 CHAT_ACTIVITY_FILE   = "chat_activity.json"
 HISTORY_FILE         = "user_history.json"
+WHITELIST_FILE = "whitelist.json"
+TECH_MODE_FILE = "tech_mode.json"
+FEATURES_FILE = "features.json"
 
 LOGO_FILE = "logo.png"
 QR_LOGO_PERCENT = 20
@@ -126,6 +129,28 @@ DEFAULT_RARITIES = {
     "Мифическая":  {"emoji": "🔴", "chance": 3.0,   "exp": [325, 500],     "coins": [650, 1250]},
     "Секретная":   {"emoji": "🔮", "chance": 0.1,   "exp": [1000, 2000],   "coins": [5000, 15000]},
     "Королевская": {"emoji": "👑", "chance": 0.05,  "exp": [5000, 10000],  "coins": [50000, 100000]},
+}
+
+
+DEFAULT_FEATURES = {
+    # Основные механики
+    "cards": True,          # /countryball, «карта»
+    "inventory": True,      # /inventory
+    "profile": True,        # /profile
+    "top": True,            # /top
+    "bonus": True,          # /bonus
+    "vip": True,            # /vip
+    "upgrade": True,        # /upgrade
+    "trade": True,          # /trade, «дать ...»
+    "promo": True,          # промо #КОД
+
+    # Админ-механики (можно отключать для теста)
+    "movement": True,       # движуха
+    "whitelist": True,      # белый список
+    "tech_mode": True,      # тех.режим
+
+    # Игровые механики (у нас их нет, но флаг на будущее)
+    "sell_cards": True,     # продажа карт из инвентаря
 }
 
 # ============ ДЕФОЛТНЫЕ ЦЕНЫ АПГРЕЙДА ============
@@ -239,6 +264,7 @@ user_bonus: dict = {}
 promo_codes: dict = {}
 youtuber_activated_by: set = set()
 pending_promo_edit: dict = {}
+features: dict = {}
 
 # Новые системы
 user_upgrades: dict = {}
@@ -252,6 +278,13 @@ MOVEMENT_UNTIL = None
 
 # Флаг для батч-сохранения chat_activity
 _pending_chat_save = False
+
+# Белый список
+whitelist_enabled: bool = False
+whitelist_ids: set = set()
+
+# Тех. режим
+tech_mode: dict = {"enabled": False, "message": "🔧 Бот на технических работах. Заходите позже."}
 
 # ============ УТИЛИТЫ ============
 
@@ -280,6 +313,13 @@ def escape_html(text: str) -> str:
 
 def is_admin(user_id: int) -> bool:
     return user_id == CREATOR_ID or user_id in admins
+
+
+def is_feature_enabled(key: str, user_id: int = 0) -> bool:
+    """Проверяет, включена ли механика. Админы всегда проходят."""
+    if user_id and is_admin(user_id):
+        return True
+    return bool(features.get(key, True))
 
 
 def is_creator(user_id: int) -> bool:
@@ -552,6 +592,20 @@ def github_save_file(filename: str, obj) -> bool:
         return False
 
 
+def is_whitelisted(user_id: int) -> bool:
+    """Может ли игрок пользоваться ботом (с учётом белого списка и тех.режима)."""
+    if is_admin(user_id):
+        return True
+    if tech_mode.get("enabled"):
+        return False
+    if whitelist_enabled and user_id not in whitelist_ids:
+        return False
+    return True
+    
+
+def save_features() -> None:
+    _save(FEATURES_FILE, features)
+
 # ============ ЛОКАЛЬНЫЕ ФАЙЛЫ (fallback) ============
 
 def _read_json(path: str, default):
@@ -594,7 +648,27 @@ def load_data() -> None:
     global admins, settings, user_vip, user_vip_promos, user_bonus
     global promo_codes, youtuber_activated_by
     global user_upgrades, upgrade_costs, chat_activity, user_history
+    global whitelist_enabled, whitelist_ids, tech_mode
+    global features
+    raw = _load_file(FEATURES_FILE, {})
+    if isinstance(raw, dict):
+        features = {**DEFAULT_FEATURES, **raw}
+    else:
+        features = dict(DEFAULT_FEATURES)
+    raw = _load_file(WHITELIST_FILE, {})
+    if isinstance(raw, dict):
+        whitelist_enabled = raw.get("enabled", False)
+        whitelist_ids = set(int(x) for x in raw.get("ids", []))
+    else:
+        whitelist_enabled = False
+        whitelist_ids = set()
 
+    # Тех. режим
+    raw = _load_file(TECH_MODE_FILE, {})
+    if isinstance(raw, dict) and "enabled" in raw:
+        tech_mode = raw
+    else:
+        tech_mode = {"enabled": False, "message": "🔧 Бот на технических работах. Заходите позже."}
     cards_db = _load_file(CARDS_DB_FILE, {})
 
     raw = _load_file(USER_CARDS_FILE, {})
@@ -751,6 +825,17 @@ def save_upgrade_costs() -> None:
 def save_chat_activity() -> None:
     _save(CHAT_ACTIVITY_FILE, chat_activity)
 
+
+def save_whitelist() -> None:
+    _save(WHITELIST_FILE, {
+        "enabled": whitelist_enabled,
+        "ids": sorted(whitelist_ids),
+    })
+
+
+def save_tech_mode() -> None:
+    _save(TECH_MODE_FILE, tech_mode)
+    
 
 def save_history() -> None:
     _save(HISTORY_FILE, {str(k): v for k, v in user_history.items()})
@@ -932,6 +1017,8 @@ async def help_command(message: Message) -> None:
 @router.message(Command("profile", "профиль"))
 @router.message(F.text.lower().in_(PROFILE_TRIGGERS))
 async def profile_command(message: Message) -> None:
+    if not is_feature_enabled("profile", message.from_user.id):
+        return
     user_id = message.from_user.id
     username = message.from_user.first_name or "игрок"
     log_activity(user_id)
@@ -1048,25 +1135,174 @@ def _track_chat_inner(message: Message) -> None:
 
 @router.message(Command("countryball"))
 async def countryball_command(message: Message) -> None:
+    if not is_feature_enabled("cards", message.from_user.id):
+        return
     await give_card(message)
 
 
 @router.message(F.text.lower().in_(CARD_TRIGGERS))
 async def card_trigger(message: Message) -> None:
+    if not is_feature_enabled("cards", message.from_user.id):
+        return
     await give_card(message)
 
 
 async def give_card(message: Message, show_bonus_button: bool = True,
                     skip_cooldown: bool = False,
-                    next_text_override: str | None = None) -> None:
+                    next_text_override: str | None = None,
+                    target_user_id: int | None = None,
+                    reply_to_id: int | None = None) -> None:
     """
     Выдаёт карточку.
-    show_bonus_button — показывать ли кнопку «🎁 Бонус».
-    skip_cooldown — игнорировать кулдаун (для бонуса).
-    next_text_override — свой текст «до следующей карточки» (для бонуса).
+    target_user_id — если задан, карта выдаётся этому игроку (для бонуса
+    из callback, где message.from_user = бот).
+    reply_to_id — на какое сообщение ответить.
     """
-    user_id = message.from_user.id
-    user_name = message.from_user.first_name or "игрок"
+    chat_id = message.chat.id
+
+    # Определяем игрока
+    if target_user_id is not None:
+        user_id = target_user_id
+        try:
+            ch = await bot.get_chat(target_user_id)
+            user_name = ch.first_name or f"ID {target_user_id}"
+        except Exception:
+            user_name = f"ID {target_user_id}"
+    else:
+        user_id = message.from_user.id
+        user_name = message.from_user.first_name or "игрок"
+
+    if not skip_cooldown:
+        now = now_msk()
+        last = user_cooldowns.get(user_id)
+        cooldown = get_cooldown_for_user(user_id)
+
+        if last and cooldown > 0:
+            next_time = last + timedelta(seconds=cooldown)
+            if now < next_time:
+                remaining = int((next_time - now).total_seconds())
+                text = get_text("card_cooldown").format(
+                    name=escape_html(user_name),
+                    time=format_time(remaining),
+                )
+                await bot.send_message(chat_id, text, parse_mode=ParseMode.HTML,
+                                       reply_to_message_id=reply_to_id)
+                return
+
+    if not cards_db:
+        await bot.send_message(chat_id, "⚠️ В базе пока нет карточек!",
+                               reply_to_message_id=reply_to_id)
+        return
+
+    rarity = roll_rarity()
+    if not rarity:
+        await bot.send_message(chat_id, "⚠️ В настройках нет ни одной редкости!",
+                               reply_to_message_id=reply_to_id)
+        return
+
+    card_name = get_random_card_by_rarity(rarity)
+
+    if not card_name:
+        card_name = random.choice(list(cards_db.keys()))
+        rarity = get_card_rarity(card_name)
+
+    r_info = get_rarity(rarity) or {}
+    rarity_emoji = r_info.get("emoji", "⚪")
+    exp_reward, coins_reward = roll_reward(rarity)
+
+    if has_active_vip(user_id):
+        exp_reward = int(exp_reward * get_vip_exp_mult())
+        coins_reward = int(coins_reward * get_vip_coins_mult())
+
+    coins_bonus = get_upgrade_bonus(user_id, "coins")
+    exp_bonus = get_upgrade_bonus(user_id, "exp")
+    coins_reward = int(coins_reward * (1 + coins_bonus))
+    exp_reward = int(exp_reward * (1 + exp_bonus))
+
+    card_photo = get_card_photo(card_name)
+    is_duplicate = card_name in user_cards.get(user_id, [])
+
+    user_cards.setdefault(user_id, []).append(card_name)
+    save_user_cards()
+
+    user_coins[user_id] = user_coins.get(user_id, 0) + coins_reward
+    save_coins()
+
+    user_exp[user_id] = user_exp.get(user_id, 0) + exp_reward
+    save_exp()
+
+    if not skip_cooldown:
+        cooldown = get_cooldown_for_user(user_id)
+        if cooldown > 0:
+            user_cooldowns[user_id] = now_msk()
+            save_user_cooldowns()
+
+    collection = len(set(user_cards[user_id]))
+    total = len(cards_db)
+
+    dup_block = ""
+    if is_duplicate:
+        dup_block = f"<blockquote>{get_text('card_dup')}</blockquote>\n\n"
+
+    try:
+        quote = get_text("card_quote").format(
+            emoji=rarity_emoji,
+            rarity=rarity,
+            collection=collection,
+            total=total,
+            exp=exp_reward,
+            coins=coins_reward,
+        )
+        title = get_text("card_caption").format(
+            name=escape_html(user_name),
+            card=escape_html(card_name),
+        )
+        if next_text_override is not None:
+            next_text = next_text_override
+        else:
+            cd_val = get_cooldown_for_user(user_id)
+            next_text = get_text("next_card").format(
+                time=format_time(cd_val) if cd_val > 0 else "∞"
+            )
+    except (KeyError, IndexError, ValueError):
+        quote = f"{rarity_emoji} {rarity} | +{exp_reward}💎 +{coins_reward}💸"
+        title = f"👤 {escape_html(user_name)}, карточка «{escape_html(card_name)}»"
+        next_text = ""
+
+    caption = (
+        f"{title}\n\n"
+        f"{dup_block}"
+        f"<blockquote>{quote}</blockquote>"
+    )
+    if next_text:
+        caption += f"\n\n<blockquote>{next_text}</blockquote>"
+
+    kb = None
+    if show_bonus_button:
+        if await is_bonus_available(user_id):
+            kb = InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(
+                    text="🎁 Бонус",
+                    callback_data=f"bonus_from_card:{user_id}",
+                )],
+            ])
+
+    if card_photo:
+        try:
+            await bot.send_photo(
+                chat_id, card_photo, caption=caption,
+                reply_markup=kb, parse_mode=ParseMode.HTML,
+                reply_to_message_id=reply_to_id,
+            )
+            log_action(user_id, "Получил карту", f"{card_name} [{rarity}]")
+            return
+        except Exception as e:
+            logging.warning(f"Не удалось отправить фото: {e}")
+
+    await bot.send_message(chat_id, caption, reply_markup=kb,
+                           parse_mode=ParseMode.HTML,
+                           reply_to_message_id=reply_to_id)
+    log_action(user_id, "Получил карту", f"{card_name} [{rarity}]")
 
     if not skip_cooldown:
         now = now_msk()
@@ -1201,12 +1437,16 @@ async def give_card(message: Message, show_bonus_button: bool = True,
 
 @router.message(Command("inventory", "inv"))
 async def inventory_command(message: Message) -> None:
+    if not is_feature_enabled("inventory", message.from_user.id):
+        return
     await show_inventory(message.chat.id, message.from_user.id, page=0,
                          reply_to=message.message_id)
 
 
 @router.message(F.text.lower().in_(INVENTORY_TRIGGERS))
 async def inventory_trigger(message: Message) -> None:
+    if not is_feature_enabled("inventory", message.from_user.id):
+        return
     await show_inventory(message.chat.id, message.from_user.id, page=0,
                          reply_to=message.message_id)
 
@@ -1572,6 +1812,8 @@ async def inv_sell_all(callback: CallbackQuery) -> None:
 
 @router.message(Command("vip"))
 async def vip_command(message: Message) -> None:
+    if not is_feature_enabled("vip", message.from_user.id):
+        return
     user_id = message.from_user.id
     log_activity(user_id)
 
@@ -2583,7 +2825,8 @@ async def is_bonus_available(user_id: int) -> bool:
 @router.message(Command("bonus"))
 @router.message(F.text.lower().in_(BONUS_TRIGGERS))
 async def bonus_command(message: Message) -> None:
-    """Бонус: проверка кулдауна → подписки → выдача карты через give_card."""
+    if not is_feature_enabled("bonus", message.from_user.id):
+        return
     user_id = message.from_user.id
     user_name = message.from_user.first_name or "игрок"
     log_activity(user_id)
@@ -2622,10 +2865,12 @@ async def bonus_command(message: Message) -> None:
     user_bonus[user_id] = {"last_used": now_msk().isoformat()}
     save_bonus()
 
-    # Выдаём карту через give_card (без кнопки «🎁 Бонус», без кулдауна карт)
+    # Выдаём карту игроку
     next_text = get_text("next_bonus").format(time=format_time(cooldown))
     await give_card(message, show_bonus_button=False, skip_cooldown=True,
-                    next_text_override=next_text)
+                    next_text_override=next_text,
+                    target_user_id=user_id,
+                    reply_to_id=message.message_id)
 
 
 @router.callback_query(F.data == "bonus_check")
@@ -2654,14 +2899,19 @@ async def bonus_check_callback(callback: CallbackQuery) -> None:
 
     await callback.answer("✅ Подписка подтверждена!")
 
-    # Записываем кулдаун
     user_bonus[user_id] = {"last_used": now_msk().isoformat()}
     save_bonus()
 
-    # Выдаём карту через give_card
     next_text = get_text("next_bonus").format(time=format_time(cooldown))
     await give_card(callback.message, show_bonus_button=False, skip_cooldown=True,
-                    next_text_override=next_text)
+                    next_text_override=next_text,
+                    target_user_id=user_id,
+                    reply_to_id=None)
+
+    try:
+        await callback.message.edit_reply_markup(reply_markup=None)
+    except Exception:
+        pass
 
     # Убираем кнопки из старого сообщения
     try:
@@ -2714,16 +2964,15 @@ async def bonus_from_card_callback(callback: CallbackQuery) -> None:
 
     await callback.answer("✅ Бонус получен!")
 
-    # Записываем кулдаун
     user_bonus[user_id] = {"last_used": now_msk().isoformat()}
     save_bonus()
 
-    # Выдаём карту через give_card
     next_text = get_text("next_bonus").format(time=format_time(cooldown))
     await give_card(callback.message, show_bonus_button=False, skip_cooldown=True,
-                    next_text_override=next_text)
+                    next_text_override=next_text,
+                    target_user_id=user_id,
+                    reply_to_id=None)
 
-    # Убираем кнопку из старого сообщения
     try:
         await callback.message.edit_reply_markup(reply_markup=None)
     except Exception:
@@ -2735,6 +2984,8 @@ async def bonus_from_card_callback(callback: CallbackQuery) -> None:
 @router.message(Command("promo"))
 @router.message(F.text.lower().regexp(r"^(промо|промокод|промик)\b"))
 async def promo_user_command(message: Message) -> None:
+    if not is_feature_enabled("promo", message.from_user.id):
+        return
     try:
         user_id = message.from_user.id
         log_activity(user_id)
@@ -3774,6 +4025,8 @@ def _upgrade_menu_kb(user_id: int) -> InlineKeyboardMarkup:
 @router.message(Command("upgrade", "upgrades"))
 @router.message(F.text.lower().in_({"прокачка", "апгрейд"}))
 async def upgrade_command(message: Message) -> None:
+    if not is_feature_enabled("upgrade", message.from_user.id):
+        return
     user_id = message.from_user.id
     log_activity(user_id)
 
@@ -3966,6 +4219,8 @@ def _do_trade_currency(from_id: int, to_id: int, amount: int, currency: str) -> 
 
 @router.message(Command("trade", "трейд"))
 async def trade_help_command(message: Message) -> None:
+    if not is_feature_enabled("trade", message.from_user.id):
+        return
     text = (
         f"💱 <b>ТРЕЙД</b>\n"
         f"{THICK_LINE}\n"
@@ -3993,6 +4248,8 @@ async def trade_help_command(message: Message) -> None:
 @router.message(F.text.regexp(r"^\s*дать\s+(?:@\w+\s+)?\d+\s*[ОоOoМмMm]\s*$"))
 async def trade_currency_command(message: Message) -> None:
     """Обработчик «дать 100 М» / «дать @user 100 О»."""
+    if not is_feature_enabled("trade", message.from_user.id):
+        return
     parsed = _parse_trade_command(message.text)
     if not parsed:
         return
@@ -4079,6 +4336,8 @@ TRADES_PER_PAGE = 7
 
 @router.message(F.text.lower().in_(CARDS_TRADE_TRIGGERS) | F.text.lower().startswith("дать карточку @") | F.text.lower().startswith("дать карту @"))
 async def trade_card_trigger(message: Message) -> None:
+    if not is_feature_enabled("trade", message.from_user.id):
+        return
     user_id = message.from_user.id
     target_id = None
     target_name = None
@@ -4411,6 +4670,15 @@ async def _get_user_display(uid: int) -> str:
         return f"ID {uid}"
 
 
+async def _get_user_display_short(uid: int) -> str:
+    """Только имя, без @username (для топов)."""
+    try:
+        ch = await bot.get_chat(uid)
+        return ch.first_name or f"ID {uid}"
+    except Exception:
+        return f"ID {uid}"
+
+
 # ============ СТАТИСТИКА: ОБЩАЯ ============
 
 @router.callback_query(F.data == "adm_stats_general")
@@ -4695,7 +4963,8 @@ async def adm_stats_menu(callback: CallbackQuery) -> None:
 @router.message(Command("top"))
 @router.message(F.text.lower().in_({"топ", "рейтинг"}))
 async def top_command(message: Message) -> None:
-    """Рейтинг игроков — как в oka.py, но без конфет (их нет)."""
+    if not is_feature_enabled("top", message.from_user.id):
+        return
     user_id = message.from_user.id
     log_activity(user_id)
 
@@ -4707,17 +4976,15 @@ async def top_command(message: Message) -> None:
         lines = []
         for i, (uid, value) in enumerate(data, start=1):
             medal = medals[i - 1] if i <= 3 else f"{i}."
-            name = await _get_user_display(uid)
+            name = await _get_user_display_short(uid)
             lines.append(f"{medal} {escape_html(name)} — <b>{value:,}</b>{suffix}")
         return "\n".join(lines)
 
     top_coins = _get_top_players("coins", 10)
     top_exp = _get_top_players("exp", 10)
-    top_cards = _get_top_by_cards(10)
 
     coins_text = await build_top(top_coins)
     exp_text = await build_top(top_exp)
-    cards_text = await build_top(top_cards, " шт.")
 
     header = get_text("top_header")
 
@@ -4729,9 +4996,6 @@ async def top_command(message: Message) -> None:
         f"{THICK_LINE}\n"
         f"💎 <b>ТОП ПО ОПЫТУ:</b>\n"
         f"<blockquote>{exp_text}</blockquote>\n"
-        f"{THICK_LINE}\n"
-        f"🃏 <b>ТОП ПО КАРТАМ (уникальных):</b>\n"
-        f"<blockquote>{cards_text}</blockquote>\n"
         f"{THICK_LINE}"
     )
 
@@ -4758,6 +5022,9 @@ async def show_admin_menu(message: Message) -> None:
         [InlineKeyboardButton(text="⭐ VIP", callback_data="adm_vip_menu")],
         [InlineKeyboardButton(text="🎁 Промокоды", callback_data="adm_promo_menu")],
         [InlineKeyboardButton(text="🎉 Движуха", callback_data="adm_movement")],
+        [InlineKeyboardButton(text="⚙️ Механики", callback_data="adm_features")],
+        [InlineKeyboardButton(text="📋 Белый список", callback_data="adm_wl_menu")],
+        [InlineKeyboardButton(text="🔧 Тех. режим", callback_data="adm_tech_menu")],
         [InlineKeyboardButton(text="⚙️ Настройки", callback_data="adm_settings_menu")],
         [InlineKeyboardButton(text="❌ Закрыть", callback_data="adm_close")],
     ])
@@ -6165,7 +6432,301 @@ async def adm_set_reset_confirm(callback: CallbackQuery) -> None:
     await callback.answer("✅ Сброшено")
     await adm_settings_menu(callback)
 
+# ============ БЕЛЫЙ СПИСОК ============
 
+@router.callback_query(F.data == "adm_wl_menu")
+async def adm_wl_menu(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+
+    status = "🟢 ВКЛ" if whitelist_enabled else "🔴 ВЫКЛ"
+    text = (
+        f"📋 <b>БЕЛЫЙ СПИСОК</b>\n"
+        f"{THICK_LINE}\n"
+        f"🔘 Статус: <b>{status}</b>\n"
+        f"👥 ID в списке: <b>{len(whitelist_ids)}</b>\n"
+        f"{THICK_LINE}\n"
+        f"<i>Когда белый список включён — только ID из списка "
+        f"и админы могут пользоваться ботом.</i>"
+    )
+
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=f"🔘 Переключить ({status})", callback_data="wl_toggle")],
+        [InlineKeyboardButton(text="➕ Добавить ID", callback_data="wl_add")],
+        [InlineKeyboardButton(text="📋 Показать список", callback_data="wl_remove")],
+        [InlineKeyboardButton(text="🗑️ Очистить список", callback_data="wl_clear")],
+        [InlineKeyboardButton(text="🔙 Назад", callback_data="adm_back")],
+    ])
+    try:
+        await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+    except Exception:
+        await callback.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+
+
+@router.callback_query(F.data == "wl_toggle")
+async def wl_toggle(callback: CallbackQuery) -> None:
+    global whitelist_enabled
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+
+    whitelist_enabled = not whitelist_enabled
+    save_whitelist()
+    status = "🟢 ВКЛ" if whitelist_enabled else "🔴 ВЫКЛ"
+    await callback.answer(f"Белый список: {status}", show_alert=True)
+    await adm_wl_menu(callback)
+
+
+@router.callback_query(F.data == "wl_add")
+async def wl_add_start(callback: CallbackQuery, state: FSMContext) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+
+    await state.set_state(SettingsEdit.waiting_value)
+    await state.update_data(setting_key="wl_add")
+    await callback.message.answer(
+        f"📋 <b>Добавить ID в белый список</b>\n{THICK_LINE}\n"
+        f"Введите ID пользователя:\n\n<i>Отмена: /cancel</i>",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.callback_query(F.data == "wl_remove")
+async def wl_remove(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+
+    if not whitelist_ids:
+        await callback.answer("📭 Список пуст", show_alert=True)
+        return
+
+    buttons = []
+    for uid in sorted(whitelist_ids):
+        try:
+            ch = await bot.get_chat(uid)
+            name = ch.first_name or f"ID {uid}"
+        except Exception:
+            name = f"ID {uid}"
+        buttons.append([InlineKeyboardButton(
+            text=f"🗑 {name} ({uid})",
+            callback_data=f"wl_rm:{uid}",
+        )])
+    buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data="adm_wl_menu")])
+
+    text = (
+        f"📋 <b>ID В БЕЛОМ СПИСКЕ</b>\n{THICK_LINE}\n"
+        f"Нажмите, чтобы удалить:"
+    )
+    try:
+        await callback.message.edit_text(
+            text,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
+            parse_mode=ParseMode.HTML,
+        )
+    except Exception:
+        await callback.message.answer(
+            text,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
+            parse_mode=ParseMode.HTML,
+        )
+
+
+@router.callback_query(F.data.startswith("wl_rm:"))
+async def wl_rm(callback: CallbackQuery) -> None:
+    global whitelist_ids
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+
+    try:
+        uid = int(callback.data.split(":", 1)[1])
+    except Exception:
+        await callback.answer("❌ Ошибка", show_alert=True)
+        return
+
+    whitelist_ids.discard(uid)
+    save_whitelist()
+    await callback.answer(f"✅ ID {uid} удалён", show_alert=True)
+    await wl_remove(callback)
+
+
+@router.callback_query(F.data == "wl_clear")
+async def wl_clear(callback: CallbackQuery) -> None:
+    global whitelist_ids
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="✅ Да, очистить", callback_data="wl_clear_confirm")],
+        [InlineKeyboardButton(text="❌ Отмена", callback_data="adm_wl_menu")],
+    ])
+    await callback.message.answer(
+        f"⚠️ <b>Очистить весь белый список?</b>\n\n"
+        f"Будет удалено: <b>{len(whitelist_ids)}</b> ID",
+        reply_markup=kb, parse_mode=ParseMode.HTML,
+    )
+
+
+@router.callback_query(F.data == "wl_clear_confirm")
+async def wl_clear_confirm(callback: CallbackQuery) -> None:
+    global whitelist_ids
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+
+    count = len(whitelist_ids)
+    whitelist_ids = set()
+    save_whitelist()
+    await callback.answer(f"✅ Очищено {count} ID", show_alert=True)
+    await adm_wl_menu(callback)
+
+
+# ============ ТЕХ. РЕЖИМ ============
+
+@router.callback_query(F.data == "adm_tech_menu")
+async def adm_tech_menu(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+
+    status = "ВКЛЮЧЁН" if tech_mode.get("enabled") else "выключен"
+    current_msg = tech_mode.get("message", "—")
+
+    text = (
+        f"🔧 <b>ТЕХ. РЕЖИМ</b>\n"
+        f"{THICK_LINE}\n"
+        f"🔘 Статус: <b>{status}</b>\n"
+        f"💬 Сообщение:\n"
+        f"<blockquote>{escape_html(current_msg)}</blockquote>\n"
+        f"{THICK_LINE}\n"
+        f"<i>Когда включён — обычные игроки не могут пользоваться ботом.</i>"
+    )
+
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(
+            text=f"🔘 Переключить (сейчас: {status})",
+            callback_data="tech_toggle",
+        )],
+        [InlineKeyboardButton(text="✏️ Изменить текст", callback_data="tech_text")],
+        [InlineKeyboardButton(text="🔙 Назад", callback_data="adm_back")],
+    ])
+    try:
+        await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+    except Exception:
+        await callback.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+
+
+@router.callback_query(F.data == "tech_toggle")
+async def tech_toggle(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+
+    tech_mode["enabled"] = not tech_mode.get("enabled", False)
+    save_tech_mode()
+    status = "ВКЛЮЧЁН" if tech_mode["enabled"] else "выключен"
+    await callback.answer(f"🔧 Тех. режим {status}", show_alert=True)
+    await adm_tech_menu(callback)
+
+
+@router.callback_query(F.data == "tech_text")
+async def tech_text(callback: CallbackQuery, state: FSMContext) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+
+    await state.set_state(SettingsEdit.waiting_value)
+    await state.update_data(setting_key="tech_text")
+    await callback.message.answer(
+        f"✏️ <b>Текст тех. режима</b>\n{THICK_LINE}\n"
+        f"Текущий:\n<blockquote>{escape_html(tech_mode.get('message', ''))}</blockquote>\n\n"
+        f"Введите новый текст:\n\n<i>Отмена: /cancel</i>",
+        parse_mode=ParseMode.HTML,
+    )
+    
+    
+# ============ МЕХАНИКИ (FEATURES) ============
+
+FEATURE_LABELS = {
+    "cards": "🃏 Карточки (/countryball)",
+    "inventory": "🎒 Инвентарь",
+    "profile": "🖥️ Профиль",
+    "top": "🏆 Топ игроков",
+    "bonus": "🎁 Бонус",
+    "vip": "⭐ VIP",
+    "upgrade": "⚡ Прокачка",
+    "trade": "💱 Трейд",
+    "promo": "🎟 Промокоды",
+    "movement": "🎉 Движуха",
+    "whitelist": "📋 Белый список",
+    "tech_mode": "🔧 Тех. режим",
+    "sell_cards": "💰 Продажа карт",
+}
+
+
+@router.callback_query(F.data == "adm_features")
+async def adm_features(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+
+    text = (
+        f"⚙️ <b>МЕХАНИКИ</b>\n"
+        f"{THICK_LINE}\n"
+        f"✅ — включено, ❌ — выключено\n"
+        f"Нажмите на механику, чтобы переключить.\n"
+        f"{THICK_LINE}\n"
+        f"<i>Админы всегда имеют доступ ко всем механикам.</i>"
+    )
+
+    buttons = []
+    for key, label in FEATURE_LABELS.items():
+        enabled = features.get(key, True)
+        mark = "✅" if enabled else "❌"
+        buttons.append([InlineKeyboardButton(
+            text=f"{mark} {label}",
+            callback_data=f"feat:{key}",
+        )])
+    buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data="adm_back")])
+
+    kb = InlineKeyboardMarkup(inline_keyboard=buttons)
+    try:
+        await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+    except Exception:
+        await callback.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+
+
+@router.callback_query(F.data.startswith("feat:"))
+async def feat_toggle(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+
+    key = callback.data.split(":", 1)[1]
+    if key not in FEATURE_LABELS:
+        await callback.answer("❌ Неизвестная механика", show_alert=True)
+        return
+
+    features[key] = not features.get(key, True)
+    save_features()
+    status = "✅ ВКЛ" if features[key] else "❌ ВЫКЛ"
+    await callback.answer(f"{FEATURE_LABELS[key]}: {status}", show_alert=False)
+
+    # Перерисовываем меню
+    await adm_features(callback)
+    
+    
 # ============ ПРИЁМ ЗНАЧЕНИЙ ============
 
 @router.message(SettingsEdit.waiting_value)
@@ -6279,7 +6840,32 @@ async def settings_value_input(message: Message, state: FSMContext) -> None:
         await message.reply("❌ Неизвестное поле.")
         return
 
-    # Редкости
+        # Белый список — добавить
+    if key == "wl_add":
+        try:
+            uid = int(text)
+            if uid < 1:
+                raise ValueError
+        except ValueError:
+            await message.reply("❌ Введите корректный ID (число).")
+            return
+        whitelist_ids.add(uid)
+        save_whitelist()
+        await state.clear()
+        await message.reply(f"✅ ID <code>{uid}</code> добавлен в белый список.",
+                             parse_mode=ParseMode.HTML)
+        return
+
+    # Тех. режим — текст
+    if key == "tech_text":
+        tech_mode["message"] = text
+        save_tech_mode()
+        await state.clear()
+        await message.reply(f"✅ Текст тех. режима обновлён.",
+                             parse_mode=ParseMode.HTML)
+        return
+    
+     # Редкости
     if key.startswith("rr:"):
         parts = key.split(":", 2)
         if len(parts) < 3:
@@ -7323,8 +7909,25 @@ async def fallback_callback(callback: CallbackQuery) -> None:
 @router.message(F.text | F.photo | F.video | F.sticker | F.voice | F.document | F.audio)
 async def track_chat(message: Message) -> None:
     """Ловит все сообщения, которые не поймали другие хендлеры."""
-    if message.from_user:
-        log_activity(message.from_user.id)
+    user_id = message.from_user.id if message.from_user else 0
+    if user_id:
+        log_activity(user_id)
+
+    # Тех. режим / белый список — молчим для обычных сообщений
+    if not is_whitelisted(user_id):
+        if tech_mode.get("enabled") and message.chat.type == "private":
+            # Раз в 5 минут предупреждаем, чтобы не спамить
+            try:
+                last_warn = last_activity.get(f"tech_{user_id}", 0)
+                if isinstance(last_warn, str):
+                    last_warn = parse_dt(last_warn).timestamp()
+                if not last_warn or (now_msk().timestamp() - last_warn) > 300:
+                    await message.reply(tech_mode.get("message", "🔧 Тех. работы"))
+                    last_activity[f"tech_{user_id}"] = now_msk().timestamp()
+            except Exception:
+                pass
+        return
+
     try:
         _track_chat_inner(message)
     except Exception as e:
