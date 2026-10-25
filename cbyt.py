@@ -185,6 +185,7 @@ def _default_settings() -> dict:
                 "• /countryball — Получить карточку\n"
                 "• /inventory — Ваш инвентарь\n"
                 "• /profile — Ваш профиль\n"
+                "• /top — Рейтинг игроков\n"
                 "• /bonus — Бонус за подписку\n"
                 "• /vip — Купить VIP\n"
                 "• /upgrade — Прокачка\n"
@@ -216,6 +217,7 @@ def _default_settings() -> dict:
                 "⚡ Прокачка: кд {cd_lvl} | монеты {co_lvl} | опыт {ex_lvl}"
             ),
             "profile_vip": "\n⭐ VIP: {vip_text}",
+            "top_header": "🏆 <b>РЕЙТИНГ ИГРОКОВ</b>",
         },
     }
 
@@ -4688,6 +4690,56 @@ async def adm_stats_menu(callback: CallbackQuery) -> None:
         await callback.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
         
         
+        # ============ ТОП ИГРОКОВ (/top) ============
+
+@router.message(Command("top"))
+@router.message(F.text.lower().in_({"топ", "рейтинг"}))
+async def top_command(message: Message) -> None:
+    """Рейтинг игроков — как в oka.py, но без конфет (их нет)."""
+    user_id = message.from_user.id
+    log_activity(user_id)
+
+    medals = ["🥇", "🥈", "🥉"]
+
+    async def build_top(data: list, suffix: str = "") -> str:
+        if not data:
+            return "   <i>Пока пусто</i>"
+        lines = []
+        for i, (uid, value) in enumerate(data, start=1):
+            medal = medals[i - 1] if i <= 3 else f"{i}."
+            name = await _get_user_display(uid)
+            lines.append(f"{medal} {escape_html(name)} — <b>{value:,}</b>{suffix}")
+        return "\n".join(lines)
+
+    top_coins = _get_top_players("coins", 10)
+    top_exp = _get_top_players("exp", 10)
+    top_cards = _get_top_by_cards(10)
+
+    coins_text = await build_top(top_coins)
+    exp_text = await build_top(top_exp)
+    cards_text = await build_top(top_cards, " шт.")
+
+    header = get_text("top_header")
+
+    text = (
+        f"{header}\n"
+        f"{THICK_LINE}\n"
+        f"💸 <b>ТОП ПО МОНЕТКАМ:</b>\n"
+        f"<blockquote>{coins_text}</blockquote>\n"
+        f"{THICK_LINE}\n"
+        f"💎 <b>ТОП ПО ОПЫТУ:</b>\n"
+        f"<blockquote>{exp_text}</blockquote>\n"
+        f"{THICK_LINE}\n"
+        f"🃏 <b>ТОП ПО КАРТАМ (уникальных):</b>\n"
+        f"<blockquote>{cards_text}</blockquote>\n"
+        f"{THICK_LINE}"
+    )
+
+    await message.answer(text, parse_mode=ParseMode.HTML,
+                         reply_to_message_id=message.message_id)
+                         
+                         
+                         
 # ============ АДМИН-ПАНЕЛЬ: ГЛАВНОЕ МЕНЮ ============
 
 @router.message(Command("admin"))
@@ -6013,6 +6065,7 @@ TEXT_KEYS = {
     "profile_header": "Заголовок профиля",
     "profile_body": "Тело профиля",
     "profile_vip": "Строка VIP в профиле",
+    "top_header": "Заголовок топа",
 }
 
 
