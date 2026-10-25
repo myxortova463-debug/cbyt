@@ -7,7 +7,7 @@
     "activations": 50,
     "used": 0,
     "used_by": [],
-    "youtuber": false,
+    "youtuber": true,
     "expires_at": null,
     "time_from": null,
     "time_to": null
