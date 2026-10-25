@@ -62,5 +62,9 @@
   "TAKI CountryBalls": {
     "rarity": "Эпическая",
     "photo": "AgACAgIAAxkBAAIBkGreAo_PewKLU_BKDMvpgYQ9eis6AAJoH2sbhfHwSjC-FSi29Kw1AQADAgADeQADPQQ"
+  },
+  "Ussuriysky CountryBalls": {
+    "rarity": "Обычная",
+    "photo": "AgACAgIAAxkBAAIBmmreAtonKBQJVZgt-lINF8F1SqlLAAJpH2sbhfHwSgzgFHe0JqMZAQADAgADeQADPQQ"
   }
 }
