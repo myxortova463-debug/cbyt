@@ -46,5 +46,9 @@
   "ЕгорСССР CountryBalls": {
     "rarity": "Редкая",
     "photo": "AgACAgIAAyEFAATZG3fqAAIBvGrd4Ta4JKM7aocw1HJKo971fdrHAALOIWsb_8rwSuK6R-vMKEV9AQADAgADeAADPQQ"
+  },
+  "MrBulbo CountryBalls": {
+    "rarity": "Эпическая",
+    "photo": "AgACAgIAAyEFAATZG3fqAAIB4Grd4xg6nU1HNXOOBT_ALouGT33jAALhIWsb_8rwSrBLaQ1O5F8-AQADAgADeQADPQQ"
   }
 }
