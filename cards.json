@@ -58,5 +58,9 @@
   "MR.KYRGYZSTAN CountryBalls": {
     "rarity": "Редкая",
     "photo": "AgACAgIAAxkBAAIBBGrd_i7wT9t9jT04moF3n00DMArqAAK5Imsbn0_xSge1UYbozJ8-AQADAgADeAADPQQ"
+  },
+  "TAKI CountryBalls": {
+    "rarity": "Эпическая",
+    "photo": "AgACAgIAAxkBAAIBkGreAo_PewKLU_BKDMvpgYQ9eis6AAJoH2sbhfHwSjC-FSi29Kw1AQADAgADeQADPQQ"
   }
 }
