@@ -6,7 +6,7 @@
   "bonus": true,
   "vip": true,
   "upgrade": true,
-  "trade": false,
+  "trade": true,
   "promo": true,
   "movement": true,
   "whitelist": true,
