@@ -1,0 +1,15 @@
+{
+  "cards": true,
+  "inventory": true,
+  "profile": true,
+  "top": true,
+  "bonus": true,
+  "vip": true,
+  "upgrade": true,
+  "trade": false,
+  "promo": true,
+  "movement": true,
+  "whitelist": true,
+  "tech_mode": true,
+  "sell_cards": true
+}
