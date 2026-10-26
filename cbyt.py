@@ -1,8 +1,8 @@
 """
 CardBot — финальная версия на aiogram 3.
-Функционал: карточки, инвентарь с продажей, VIP, промокоды, бонус,
-профиль, апгрейд, трейд, движуха, статистика, track_chat, админ-панель.
-Хранение JSON — GitHub + локально.
+Функционал: карточки (фото/GIF/видео), инвентарь, VIP, промокоды, бонус,
+профиль, апгрейд, трейд, движуха, статистика, track_chat, админ-панель,
+белый список, тех.режим, механики, ивенты, модерация, штрафы.
 
 Запуск: python cardbot.py
 Зависимости: pip install aiogram qrcode pillow aiohttp requests
@@ -17,6 +17,7 @@ import os
 import random
 import re
 import sys
+import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
@@ -82,9 +83,13 @@ UPGRADES_FILE        = "user_upgrades.json"
 UPGRADE_COSTS_FILE   = "upgrade_costs.json"
 CHAT_ACTIVITY_FILE   = "chat_activity.json"
 HISTORY_FILE         = "user_history.json"
-WHITELIST_FILE = "whitelist.json"
-TECH_MODE_FILE = "tech_mode.json"
-FEATURES_FILE = "features.json"
+WHITELIST_FILE       = "whitelist.json"
+TECH_MODE_FILE       = "tech_mode.json"
+FEATURES_FILE        = "features.json"
+BLOCKED_FILE         = "blocked_users.json"
+REPORTS_FILE         = "reports.json"
+BLOCK_HISTORY_FILE   = "block_history.json"
+CUSTOM_EVENTS_FILE   = "custom_events.json"
 
 LOGO_FILE = "logo.png"
 QR_LOGO_PERCENT = 20
@@ -105,6 +110,9 @@ PROMO_CARDS_PER_PAGE = 10
 VIP_CARDS_PER_PAGE = 10
 ANALYTICS_CHATS_PER_PAGE = 10
 HISTORY_PER_PAGE = 10
+PLAYERS_LIST_PER_PAGE = 10
+CHATS_LIST_PER_PAGE = 10
+ADMIN_INVENTORY_PER_PAGE = 10
 
 # Бонус
 BONUS_COOLDOWN = 10800  # 3 часа
@@ -113,9 +121,15 @@ BONUS_CHAT = "@CBYTchat"
 BONUS_CHANNEL_URL = "https://t.me/CBYTchannel"
 BONUS_CHAT_URL = "https://t.me/CBYTchat"
 
-# Трейд
+# Трейд — с IGNORECASE (фикс "Дать 100 М")
 TRADE_TRIGGER_RE = re.compile(
     r"^\s*дать\s+(?:@([A-Za-z0-9_]{4,32})\s+)?(\d+)\s*([ОоOoМмMm])\s*$",
+    re.IGNORECASE
+)
+
+# Для декоратора trade_currency_command — с IGNORECASE
+TRADE_CURRENCY_PATTERN = re.compile(
+    r"^\s*дать\s+(?:@\w+\s+)?\d+\s*[ОоOoМмMm]\s*$",
     re.IGNORECASE
 )
 
@@ -131,26 +145,30 @@ DEFAULT_RARITIES = {
     "Королевская": {"emoji": "👑", "chance": 0.05,  "exp": [5000, 10000],  "coins": [50000, 100000]},
 }
 
+# ============ МЕХАНИКИ (FEATURES) ============
 
 DEFAULT_FEATURES = {
-    # Основные механики
-    "cards": True,          # /countryball, «карта»
-    "inventory": True,      # /inventory
-    "profile": True,        # /profile
-    "top": True,            # /top
-    "bonus": True,          # /bonus
-    "vip": True,            # /vip
-    "upgrade": True,        # /upgrade
-    "trade": True,          # /trade, «дать ...»
-    "promo": True,          # промо #КОД
+    # Основные
+    "cards": True,
+    "inventory": True,
+    "profile": True,
+    "top": True,
+    "bonus": True,
+    "vip": True,
+    "upgrade": True,
+    "trade": True,
+    "promo": True,
 
-    # Админ-механики (можно отключать для теста)
-    "movement": True,       # движуха
-    "whitelist": True,      # белый список
-    "tech_mode": True,      # тех.режим
+    # Админ-механики
+    "movement": True,
+    "whitelist": True,
+    "tech_mode": True,
+    "events": True,
+    "reports": True,
 
-    # Игровые механики (у нас их нет, но флаг на будущее)
-    "sell_cards": True,     # продажа карт из инвентаря
+    # Игровые
+    "sell_cards": True,
+    "fines": True,
 }
 
 # ============ ДЕФОЛТНЫЕ ЦЕНЫ АПГРЕЙДА ============
@@ -162,6 +180,93 @@ DEFAULT_UPGRADE_COSTS = {
 }
 
 
+# ============ ДЕФОЛТНЫЕ ТЕКСТЫ ============
+
+def _default_texts() -> dict:
+    return {
+        "start": (
+            "👋 <b>Привет геймер!</b>\n"
+            "Тут ты можешь получать коллекционные карточки, "
+            "собирать коллекцию и становиться лучшим!\n\n"
+            "<b>Как начать?</b>\n"
+            "<i>Отправь команду «карта»</i>\n\n"
+            "<blockquote>Узнать все функции можно по команде /help</blockquote>"
+        ),
+        "start_group": (
+            "🎮 <b>ВНИМАНИЕ, ГЕЙМЕРЫ!</b>\n\n"
+            "<i>Меня добавили в этот чат, чтобы вы могли получать карточки!</i>\n\n"
+            "<blockquote>🎯 <b>КАК ИГРАТЬ:</b>\n"
+            "1️⃣ Напишите «карта» или /countryball\n"
+            "2️⃣ Собирайте коллекцию\n"
+            "3️⃣ Поднимайтесь в топе</blockquote>\n\n"
+            + THICK_LINE + "\n\n"
+            "💡 <b>Вы также можете добавить бота в свой чат "
+            "или играть в личном чате с ботом</b>\n"
+            "Узнать все функции можно по команде /help"
+        ),
+        "help": (
+            "🎃 <b>ПОМОЩЬ И ПОДДЕРЖКА</b>\n\n"
+            "🎮 <b>Команды:</b>\n"
+            "<blockquote>"
+            "• /start — Приветствие\n"
+            "• /countryball — Получить карточку\n"
+            "• /inventory — Ваш инвентарь\n"
+            "• /profile — Ваш профиль\n"
+            "• /top — Рейтинг игроков\n"
+            "• /bonus — Бонус за подписку\n"
+            "• /vip — Купить VIP\n"
+            "• /upgrade — Прокачка\n"
+            "• /trade — Трейд\n"
+            "• промо #КОД — Активировать промокод\n"
+            "• /help — Эта справка\n"
+            "</blockquote>\n\n"
+            + THICK_LINE
+        ),
+        "card_caption": "👤 {name}, Вам выпала карточка «{card}»",
+        "card_quote": (
+            "{emoji} Редкость: {rarity}\n"
+            "📚 Ваша коллекция: [{collection}/{total}]\n"
+            "💎 Получено опыта: +{exp}\n"
+            "💸 Получено монеток: +{coins}"
+        ),
+        "card_dup": "Эта карточка уже есть в коллекции",
+        "card_cooldown": "🚫 {name}, вы уже получали карточку!\n\n<blockquote>Возвращайтесь через: {time}</blockquote>",
+        "next_card": "До следующей карточки: {time}",
+        "next_bonus": "До следующего бонуса: {time}",
+        "wrong_user": "Бро, не туда лезешь.",
+        "profile_header": "🖥️ ПРОФИЛЬ ИГРОКА",
+        "profile_body": (
+            "🆔 Айди: <code>{uid}</code>\n"
+            "📝 Имя: {name}{vip}\n"
+            "🃏 В коллекции: [{cards}/{total}]\n"
+            "💎 Опыта: {exp}\n"
+            "💸 Монеток: {coins}\n"
+            "⚡ Прокачка: кд {cd_lvl} | монеты {co_lvl} | опыт {ex_lvl}"
+        ),
+        "profile_vip": "\n⭐ VIP: {vip_text}",
+        "top_header": "🏆 <b>РЕЙТИНГ ИГРОКОВ</b>",
+        "event_banner": "🎉 <b>Активен ивент:</b> {name}\n<i>{desc}</i>\n",
+    }
+
+# ============ ДЕФОЛТНЫЕ ТЕКСТЫ КНОПОК ============
+
+def _default_buttons() -> dict:
+    return {
+        "bonus_button": "🎁 Бонус",
+        "vip_buy": "💳 Купить за {price} ⭐",
+        "sell_one": "💸 Продать 1 шт. (+{price})",
+        "sell_all": "💰 Продать всё (+{total})",
+        "inv_back": "🔙 Назад",
+        "inv_close": "❌ Закрыть",
+        "upgrade_cooldown": "⏱ Кулдаун (ур. {lvl}/{max})",
+        "upgrade_coins": "💸 Монетки (ур. {lvl}/{max})",
+        "upgrade_exp": "💎 Опыт (ур. {lvl}/{max})",
+        "upgrade_close": "❌ Закрыть",
+        "admin_close": "❌ Закрыть",
+    }
+
+# ============ ДЕФОЛТНЫЕ НАСТРОЙКИ ============
+
 def _default_settings() -> dict:
     return {
         "cooldown": 5400,
@@ -171,6 +276,7 @@ def _default_settings() -> dict:
         "vip_duration_days": 30,
         "vip_exp_mult": 2.0,
         "vip_coins_mult": 2.0,
+        "trade_daily_limit": 0,   # 0 = без лимита (задел на будущее)
         "rarities": json.loads(json.dumps(DEFAULT_RARITIES)),
         "sell_prices": {
             "Обычная": 5, "Редкая": 15, "Эпическая": 40,
@@ -181,71 +287,14 @@ def _default_settings() -> dict:
             {"type": "coins", "amount": 5000, "enabled": True},
             {"type": "exp",   "amount": 1000, "enabled": True},
         ],
-        "texts": {
-            "start": (
-                "👋 <b>Привет геймер!</b>\n"
-                "Тут ты можешь получать коллекционные карточки, "
-                "собирать коллекцию и становиться лучшим!\n\n"
-                "<b>Как начать?</b>\n"
-                "<i>Отправь команду «карта»</i>\n\n"
-                "<blockquote>Узнать все функции можно по команде /help</blockquote>"
-            ),
-            "start_group": (
-                "🎮 <b>ВНИМАНИЕ, ГЕЙМЕРЫ!</b>\n\n"
-                "<i>Меня добавили в этот чат, чтобы вы могли получать карточки!</i>\n\n"
-                "<blockquote>🎯 <b>КАК ИГРАТЬ:</b>\n"
-                "1️⃣ Напишите «карта» или /countryball\n"
-                "2️⃣ Собирайте коллекцию\n"
-                "3️⃣ Поднимайтесь в топе</blockquote>\n\n"
-                + THICK_LINE + "\n\n"
-                "💡 <b>Вы также можете добавить бота в свой чат "
-                "или играть в личном чате с ботом</b>\n"
-                "Узнать все функции можно по команде /help"
-            ),
-            "help": (
-                "🎃 <b>ПОМОЩЬ И ПОДДЕРЖКА</b>\n\n"
-                "🎮 <b>Команды:</b>\n"
-                "<blockquote>"
-                "• /start — Приветствие\n"
-                "• /countryball — Получить карточку\n"
-                "• /inventory — Ваш инвентарь\n"
-                "• /profile — Ваш профиль\n"
-                "• /top — Рейтинг игроков\n"
-                "• /bonus — Бонус за подписку\n"
-                "• /vip — Купить VIP\n"
-                "• /upgrade — Прокачка\n"
-                "• /trade — Трейд\n"
-                "• промо #КОД — Активировать промокод\n"
-                "• /help — Эта справка\n"
-                "</blockquote>\n\n"
-                + THICK_LINE
-            ),
-            "card_caption": "👤 {name}, Вам выпала карточка «{card}»",
-            "card_quote": (
-                "{emoji} Редкость: {rarity}\n"
-                "📚 Ваша коллекция: [{collection}/{total}]\n"
-                "💎 Получено опыта: +{exp}\n"
-                "💸 Получено монеток: +{coins}"
-            ),
-            "card_dup": "Эта карточка уже есть в коллекции",
-            "card_cooldown": "🚫 {name}, вы уже получали карточку!\n\n<blockquote>Возвращайтесь через: {time}</blockquote>",
-            "next_card": "До следующей карточки: {time}",
-            "next_bonus": "До следующего бонуса: {time}",
-            "wrong_user": "Бро, не туда лезешь.",
-            "profile_header": "🖥️ ПРОФИЛЬ ИГРОКА",
-            "profile_body": (
-                "🆔 Айди: {uid}\n"
-                "📝 Имя: {name}{vip}\n"
-                "🃏 В коллекции: [{cards}/{total}]\n"
-                "💎 Опыта: {exp}\n"
-                "💸 Монеток: {coins}\n"
-                "⚡ Прокачка: кд {cd_lvl} | монеты {co_lvl} | опыт {ex_lvl}"
-            ),
-            "profile_vip": "\n⭐ VIP: {vip_text}",
-            "top_header": "🏆 <b>РЕЙТИНГ ИГРОКОВ</b>",
+        "texts": _default_texts(),
+        "buttons": _default_buttons(),
+        "custom_events": [],       # активные кастомные ивенты
+        "scheduled_events": [],    # расписание (задел)
+        "promo_limits": {
+            "max_per_user_per_day": 0,   # 0 = без лимита
         },
     }
-
 
 DEFAULT_SETTINGS = _default_settings()
 
@@ -258,15 +307,15 @@ user_exp: dict = {}
 user_cooldowns: dict = {}
 admins: set = set()
 settings: dict = {}
+features: dict = {}
+
 user_vip: dict = {}
 user_vip_promos: dict = {}
 user_bonus: dict = {}
 promo_codes: dict = {}
 youtuber_activated_by: set = set()
 pending_promo_edit: dict = {}
-features: dict = {}
 
-# Новые системы
 user_upgrades: dict = {}
 upgrade_costs: dict = {}
 chat_activity: dict = {}
@@ -285,6 +334,18 @@ whitelist_ids: set = set()
 
 # Тех. режим
 tech_mode: dict = {"enabled": False, "message": "🔧 Бот на технических работах. Заходите позже."}
+
+# Модерация (миграция из set в dict)
+blocked_users: dict = {}     # {uid: {"reason": str|None, "until": iso|None, "by": int, "time": iso}}
+block_history: list = []     # [{uid, by, reason, action, time}]
+reports: list = []           # [{id, from, target, reason, time, status}]
+_report_counter: int = 0     # для уникальных ID жалоб
+
+# Кастомные ивенты (в settings["custom_events"] храним, но кэшируем в памяти)
+# Для быстрого доступа можно использовать напрямую settings
+
+# Время старта бота (для /ping)
+bot_start_time = None
 
 # ============ УТИЛИТЫ ============
 
@@ -315,16 +376,18 @@ def is_admin(user_id: int) -> bool:
     return user_id == CREATOR_ID or user_id in admins
 
 
+def is_creator(user_id: int) -> bool:
+    return user_id == CREATOR_ID
+
+
 def is_feature_enabled(key: str, user_id: int = 0) -> bool:
     """Проверяет, включена ли механика. Админы всегда проходят."""
     if user_id and is_admin(user_id):
         return True
     return bool(features.get(key, True))
-
-
-def is_creator(user_id: int) -> bool:
-    return user_id == CREATOR_ID
-
+    
+    
+# ============ ГЕТТЕРЫ НАСТРОЕК ============
 
 def get_cooldown() -> int:
     return int(settings.get("cooldown", 5400))
@@ -367,14 +430,27 @@ def get_sell_price(rarity: str) -> int:
     return int(prices.get(rarity, 0))
 
 
+def get_vip_rewards() -> list:
+    return list(settings.get("vip_rewards", []))
+
+
 def get_text(key: str) -> str:
     texts = settings.get("texts", DEFAULT_SETTINGS["texts"])
     return texts.get(key, DEFAULT_SETTINGS["texts"].get(key, ""))
 
 
-def get_vip_rewards() -> list:
-    return list(settings.get("vip_rewards", []))
+def get_button(key: str, **kwargs) -> str:
+    """Возвращает текст кнопки. С поддержкой плейсхолдеров."""
+    buttons = settings.get("buttons", DEFAULT_SETTINGS["buttons"])
+    template = buttons.get(key, DEFAULT_SETTINGS["buttons"].get(key, key))
+    if kwargs:
+        try:
+            return template.format(**kwargs)
+        except (KeyError, IndexError, ValueError):
+            return template
+    return template
 
+# ============ АПГРЕЙД-ХЕЛПЕРЫ ============
 
 def get_upgrade_bonus(user_id: int, branch: str) -> float:
     if user_id not in user_upgrades:
@@ -402,6 +478,34 @@ def get_upgrade_level(user_id: int, branch: str) -> int:
         return 0
     return user_upgrades[user_id].get(branch, 0)
 
+# ============ КАРТЫ ============
+
+def get_card_rarity(card_name: str) -> str:
+    r = cards_db.get(card_name, {}).get("rarity")
+    if r and r in get_rarities():
+        return r
+    rs = list(get_rarities().keys())
+    return rs[0] if rs else "Обычная"
+
+
+def get_card_photo(card_name: str) -> str:
+    return cards_db.get(card_name, {}).get("photo", "")
+
+
+def get_card_media(card_name: str) -> tuple[str, str]:
+    """Возвращает (тип_медиа, file_id). Тип: photo / animation / video."""
+    data = cards_db.get(card_name, {})
+    media_type = data.get("media_type", "photo")
+    if media_type in ("animation", "video"):
+        return media_type, data.get("media", "")
+    return "photo", data.get("photo", "")
+
+
+def get_card_media_icon(card_name: str) -> str:
+    media_type, _ = get_card_media(card_name)
+    return {"photo": "🖼", "animation": "🎞", "video": "🎬"}.get(media_type, "🖼")
+
+# ============ ДВИЖУХА ============
 
 def is_movement_active() -> bool:
     global MOVEMENT_UNTIL
@@ -428,6 +532,7 @@ def stop_movement() -> None:
     global MOVEMENT_UNTIL
     MOVEMENT_UNTIL = None
 
+# ============ КУЛДАУН ДЛЯ ИГРОКА ============
 
 def get_cooldown_for_user(user_id: int) -> int:
     # Админ — без кулдауна
@@ -442,18 +547,7 @@ def get_cooldown_for_user(user_id: int) -> int:
     bonus = get_upgrade_bonus(user_id, "cooldown")
     return int(base * (1 - bonus))
 
-
-def get_card_rarity(card_name: str) -> str:
-    r = cards_db.get(card_name, {}).get("rarity")
-    if r and r in get_rarities():
-        return r
-    rs = list(get_rarities().keys())
-    return rs[0] if rs else "Обычная"
-
-
-def get_card_photo(card_name: str) -> str:
-    return cards_db.get(card_name, {}).get("photo", "")
-
+# ============ VIP ============
 
 def has_active_vip(user_id: int) -> bool:
     if user_id in user_vip:
@@ -481,20 +575,51 @@ def get_vip_expiry_text(user_id: int) -> str:
             return f"⭐ Осталось: {hours}ч"
     return ""
 
+# ============ РОЛЛЫ ============
 
 def roll_rarity() -> str:
+    """Ролл редкости с учётом ивентов (множитель редких)."""
     rarities = get_rarities()
     if not rarities:
         return ""
     names = list(rarities.keys())
     weights = [max(0.0, float(rarities[n].get("chance", 0))) for n in names]
+
+    # Ивент: ×N к шансу редких
+    rare_mult = 1.0
+    for evt in get_active_events():
+        rare_mult *= float(evt.get("buffs", {}).get("rare_chance_mult", 1.0))
+
+    if rare_mult > 1.0:
+        # Умножаем шансы на "редкие" (всё, кроме первых двух)
+        for i, name in enumerate(names):
+            if i >= 2:  # пропускаем Обычная, Редкая
+                weights[i] *= rare_mult
+
     if sum(weights) <= 0:
         return names[0]
     return random.choices(names, weights=weights, k=1)[0]
 
 
 def get_random_card_by_rarity(rarity: str):
-    pool = [n for n, d in cards_db.items() if d.get("rarity") == rarity]
+    """Случайная карта из редкости. Учитывает таймер доступности."""
+    pool = []
+    now = now_msk()
+    for n, d in cards_db.items():
+        if d.get("rarity") != rarity:
+            continue
+        # Таймер карты (концепт 21)
+        until = d.get("available_until")
+        if until:
+            try:
+                if now > parse_dt(until):
+                    continue
+            except Exception:
+                pass
+        # Карта "скрыта" от игроков
+        if d.get("hidden", False):
+            continue
+        pool.append(n)
     if not pool:
         return None
     return random.choice(pool)
@@ -506,9 +631,83 @@ def roll_reward(rarity: str) -> tuple[int, int]:
     coins = r.get("coins", [0, 0])
     return random.randint(int(exp[0]), int(exp[1])), random.randint(int(coins[0]), int(coins[1]))
 
+# ============ ИВЕНТЫ (25-29) ============
+
+def get_active_events() -> list:
+    """Возвращает список активных кастомных ивентов."""
+    now = now_msk()
+    events = settings.get("custom_events", [])
+    active = []
+    for evt in events:
+        until = evt.get("until")
+        if not until:
+            continue
+        try:
+            if now < parse_dt(until) and evt.get("enabled", True):
+                active.append(evt)
+        except Exception:
+            continue
+    return active
+
+
+def apply_event_buffs(exp: int, coins: int) -> tuple[int, int]:
+    """Применяет множители активных ивентов к наградам."""
+    for evt in get_active_events():
+        buffs = evt.get("buffs", {})
+        exp = int(exp * float(buffs.get("exp_mult", 1.0)))
+        coins = int(coins * float(buffs.get("coins_mult", 1.0)))
+    return exp, coins
+
+
+def get_event_banner() -> str:
+    """Возвращает баннер с активными ивентами или пустую строку."""
+    active = get_active_events()
+    if not active:
+        return ""
+    lines = []
+    for evt in active[:3]:  # максимум 3 баннера
+        name = evt.get("name", "Ивент")
+        desc = evt.get("description", "")
+        lines.append(get_text("event_banner").format(name=name, desc=desc))
+    return "".join(lines)
+
+# ============ ДОСТУП ============
+
+def is_whitelisted(user_id: int) -> bool:
+    if is_admin(user_id):
+        return True
+    if tech_mode.get("enabled"):
+        return False
+    if whitelist_enabled and user_id not in whitelist_ids:
+        return False
+    return True
+
+
+def is_blocked(user_id: int) -> bool:
+    """Проверка блокировки с учётом временного бана."""
+    if user_id not in blocked_users:
+        return False
+    data = blocked_users.get(user_id, {})
+    until = data.get("until")
+    if until:
+        try:
+            if now_msk() > parse_dt(until):
+                # Временный бан истёк
+                del blocked_users[user_id]
+                save_blocked_users()
+                return False
+        except Exception:
+            pass
+    return True
+
+
+def get_block_reason(user_id: int) -> str:
+    data = blocked_users.get(user_id, {})
+    return data.get("reason", "без причины")
+
+# ============ ЛОГИ ============
 
 def log_action(user_id: int, action: str, details: str = "") -> None:
-    """Записывает действие в историю игрока."""
     if user_id not in user_history:
         user_history[user_id] = []
     user_history[user_id].append({
@@ -521,15 +720,28 @@ def log_action(user_id: int, action: str, details: str = "") -> None:
 
 
 def log_activity(user_id: int) -> None:
-    """Запоминает последнюю активность (для онлайна)."""
     last_activity[user_id] = now_msk().isoformat()
 
 
+def log_block_action(uid: int, by: int, action: str, reason: str = "") -> None:
+    """Записывает блокировку/разблокировку в историю блокировок."""
+    block_history.append({
+        "uid": uid,
+        "by": by,
+        "action": action,  # block / unblock
+        "reason": reason,
+        "time": now_msk().isoformat(),
+    })
+    if len(block_history) > 500:
+        del block_history[:-500]
+
+
 def get_online_players(minutes: int = 15) -> list[int]:
-    """Список ID активных за последние N минут."""
     now = now_msk()
     online = []
     for uid, iso in last_activity.items():
+        if not isinstance(uid, int):
+            continue
         try:
             if (now - parse_dt(iso)).total_seconds() < minutes * 60:
                 online.append(uid)
@@ -541,7 +753,7 @@ def get_online_players(minutes: int = 15) -> list[int]:
 # ============ GITHUB-ХРАНИЛИЩЕ ============
 
 def github_get_file(filename: str):
-    """Скачивает JSON-файл из GitHub. Возвращает (dict, sha) или None."""
+    """Скачивает JSON-файл из GitHub. Возвращает (obj, sha) или None."""
     if not GITHUB_TOKEN or not GITHUB_REPO:
         return None
     url = f"https://api.github.com/repos/{GITHUB_REPO}/contents/{filename}"
@@ -562,7 +774,6 @@ def github_get_file(filename: str):
 
 
 def github_save_file(filename: str, obj) -> bool:
-    """Сохраняет JSON-файл в GitHub (создаёт или обновляет)."""
     if not GITHUB_TOKEN or not GITHUB_REPO:
         return False
     url = f"https://api.github.com/repos/{GITHUB_REPO}/contents/{filename}"
@@ -591,21 +802,6 @@ def github_save_file(filename: str, obj) -> bool:
         print(f"[GITHUB SAVE] {filename}: {e}")
         return False
 
-
-def is_whitelisted(user_id: int) -> bool:
-    """Может ли игрок пользоваться ботом (с учётом белого списка и тех.режима)."""
-    if is_admin(user_id):
-        return True
-    if tech_mode.get("enabled"):
-        return False
-    if whitelist_enabled and user_id not in whitelist_ids:
-        return False
-    return True
-    
-
-def save_features() -> None:
-    _save(FEATURES_FILE, features)
-
 # ============ ЛОКАЛЬНЫЕ ФАЙЛЫ (fallback) ============
 
 def _read_json(path: str, default):
@@ -623,8 +819,7 @@ def _write_json(path: str, data) -> None:
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
 
-
-# ============ ЗАГРУЗКА ============
+# ============ ГЛУБОКИЙ МЕРЖ ============
 
 def _deep_merge(base: dict, override: dict) -> dict:
     result = dict(base)
@@ -642,6 +837,18 @@ def _load_file(filename: str, default):
         return result[0]
     return _read_json(filename, default)
 
+# ============ МИГРАЦИЯ blocked_users ============
+# Раньше был set([123, 456]), теперь dict({123: {...}})
+
+def _migrate_blocked(raw) -> dict:
+    """Приводит blocked_users к формату dict."""
+    if isinstance(raw, dict):
+        return {int(k): v if isinstance(v, dict) else {"reason": str(v)} for k, v in raw.items()}
+    if isinstance(raw, list):
+        return {int(x): {"reason": None, "until": None, "by": None, "time": None} for x in raw}
+    return {}
+
+# ============ ЗАГРУЗКА ============
 
 def load_data() -> None:
     global cards_db, user_cards, user_coins, user_exp, user_cooldowns
@@ -649,12 +856,16 @@ def load_data() -> None:
     global promo_codes, youtuber_activated_by
     global user_upgrades, upgrade_costs, chat_activity, user_history
     global whitelist_enabled, whitelist_ids, tech_mode
-    global features
+    global features, blocked_users, block_history, reports, _report_counter
+
+    # Features
     raw = _load_file(FEATURES_FILE, {})
     if isinstance(raw, dict):
         features = {**DEFAULT_FEATURES, **raw}
     else:
         features = dict(DEFAULT_FEATURES)
+
+    # Белый список
     raw = _load_file(WHITELIST_FILE, {})
     if isinstance(raw, dict):
         whitelist_enabled = raw.get("enabled", False)
@@ -669,6 +880,23 @@ def load_data() -> None:
         tech_mode = raw
     else:
         tech_mode = {"enabled": False, "message": "🔧 Бот на технических работах. Заходите позже."}
+
+    # Модерация
+    raw = _load_file(BLOCKED_FILE, {})
+    blocked_users = _migrate_blocked(raw)
+
+    raw = _load_file(BLOCK_HISTORY_FILE, [])
+    block_history = list(raw) if isinstance(raw, list) else []
+
+    raw = _load_file(REPORTS_FILE, {})
+    if isinstance(raw, dict):
+        reports = raw.get("reports", [])
+        _report_counter = int(raw.get("counter", 0))
+    else:
+        reports = []
+        _report_counter = 0
+
+    # Карты
     cards_db = _load_file(CARDS_DB_FILE, {})
 
     raw = _load_file(USER_CARDS_FILE, {})
@@ -694,6 +922,7 @@ def load_data() -> None:
     raw_settings = _load_file(SETTINGS_FILE, {})
     settings = _deep_merge(DEFAULT_SETTINGS, raw_settings)
 
+    # Нормализация редкостей
     rarities = settings.get("rarities", {})
     for name, data in rarities.items():
         data.setdefault("emoji", "❔")
@@ -744,19 +973,16 @@ def load_data() -> None:
 
     print(f"[LOAD] Карт: {len(cards_db)} | Админов: {len(admins)} | "
           f"Редкостей: {len(rarities)} | VIP: {len(user_vip) + len(user_vip_promos)} | "
-          f"Чатов: {len(chat_activity)}")
-
+          f"Чатов: {len(chat_activity)} | Бан: {len(blocked_users)} | "
+          f"Жалоб: {len([r for r in reports if r.get('status') == 'open'])}")
 
 # ============ СОХРАНЕНИЕ ============
 
 def _save(filename: str, data) -> None:
-    # 1. Локально
     try:
         _write_json(filename, data)
     except Exception as e:
         print(f"[SAVE LOCAL] {filename}: {e}")
-
-    # 2. GitHub
     github_save_file(filename, data)
 
 
@@ -826,6 +1052,14 @@ def save_chat_activity() -> None:
     _save(CHAT_ACTIVITY_FILE, chat_activity)
 
 
+def save_history() -> None:
+    _save(HISTORY_FILE, {str(k): v for k, v in user_history.items()})
+
+
+def save_features() -> None:
+    _save(FEATURES_FILE, features)
+
+
 def save_whitelist() -> None:
     _save(WHITELIST_FILE, {
         "enabled": whitelist_enabled,
@@ -835,12 +1069,23 @@ def save_whitelist() -> None:
 
 def save_tech_mode() -> None:
     _save(TECH_MODE_FILE, tech_mode)
+
+
+def save_blocked_users() -> None:
+    _save(BLOCKED_FILE, {str(k): v for k, v in blocked_users.items()})
+
+
+def save_block_history() -> None:
+    _save(BLOCK_HISTORY_FILE, block_history[-500:])
+
+
+def save_reports() -> None:
+    _save(REPORTS_FILE, {
+        "reports": reports[-500:],
+        "counter": _report_counter,
+    })
     
-
-def save_history() -> None:
-    _save(HISTORY_FILE, {str(k): v for k, v in user_history.items()})
-
-
+    
 # ============ QR ============
 
 def make_custom_qr(text: str, logo_path: str | None = None,
@@ -892,7 +1137,6 @@ def make_custom_qr(text: str, logo_path: str | None = None,
         print(f"[QR] Общая ошибка: {e}")
         return None
 
-
 # ============ FSM ============
 
 class AddCard(StatesGroup):
@@ -933,6 +1177,8 @@ class VipRewardEdit(StatesGroup):
 class PlayerManage(StatesGroup):
     waiting_find = State()
     waiting_value = State()
+    waiting_fine_amount = State()
+    waiting_fine_reason = State()
 
 
 class NewPromo(StatesGroup):
@@ -950,10 +1196,20 @@ class PromoEdit(StatesGroup):
     waiting_value = State()
 
 
+class ReportFlow(StatesGroup):
+    waiting_target = State()
+    waiting_reason = State()
+
+
+class NewEvent(StatesGroup):
+    waiting_name = State()
+    waiting_desc = State()
+    waiting_hours = State()
+    waiting_buffs = State()
+
 # ============ РОУТЕР ============
 
 router = Router()
-
 
 # ============ /CANCEL (должен быть ДО всех FSM) ============
 
@@ -961,7 +1217,6 @@ router = Router()
 async def cancel_command(message: Message, state: FSMContext) -> None:
     await state.clear()
     await message.reply("❌ Действие отменено.")
-
 
 # ============ СТАРТ ============
 
@@ -975,6 +1230,11 @@ async def start_handler(message: Message) -> None:
     else:
         text = get_text("start_group")
 
+    # Баннер активных ивентов (концепт 27)
+    banner = get_event_banner()
+    if banner:
+        text = banner + "\n" + text
+
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(
             text="➕ Добавить в группу",
@@ -983,6 +1243,7 @@ async def start_handler(message: Message) -> None:
     ])
     await message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
 
+# ============ ДОБАВЛЕНИЕ В ГРУППУ ============
 
 @router.message(F.new_chat_members)
 async def bot_added_to_chat(message: Message) -> None:
@@ -1001,7 +1262,6 @@ async def bot_added_to_chat(message: Message) -> None:
             await message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
             return
 
-
 # ============ HELP ============
 
 @router.message(Command("help"))
@@ -1010,8 +1270,8 @@ async def help_command(message: Message) -> None:
         log_activity(message.from_user.id)
     text = get_text("help")
     await message.answer(text, parse_mode=ParseMode.HTML)
-
-
+    
+    
 # ============ ПРОФИЛЬ ============
 
 @router.message(Command("profile", "профиль"))
@@ -1060,7 +1320,7 @@ async def profile_command(message: Message) -> None:
         )
     except (KeyError, IndexError, ValueError):
         body = (
-            f"🆔 Айди: {user_id}\n"
+            f"🆔 Айди: <code>{user_id}</code>\n"
             f"📝 Имя: {escape_html(username)}{vip_mark}\n"
             f"🃏 В коллекции: [{cards_count}/{total}]\n"
             f"💎 Опыта: {exp}\n"
@@ -1083,9 +1343,8 @@ async def profile_command(message: Message) -> None:
     )
     await message.answer(text, parse_mode=ParseMode.HTML,
                           reply_to_message_id=message.message_id)
-                          
-                          
-# ============ TRACK_CHAT (учёт активности чатов) ============
+
+# ============ TRACK_CHAT ============
 
 def _track_chat_inner(message: Message) -> None:
     """Считает сообщение в чате. Не сохраняет сразу — только флаг."""
@@ -1109,11 +1368,9 @@ def _track_chat_inner(message: Message) -> None:
     data = chat_activity[cid]
     data["messages"] = data.get("messages", 0) + 1
 
-    # Обновляем название (могло смениться)
     if message.chat.title:
         data["title"] = message.chat.title
 
-    # Уникальные пользователи
     if message.from_user and message.from_user.id:
         uid_str = str(message.from_user.id)
         users = data.get("users", [])
@@ -1121,15 +1378,12 @@ def _track_chat_inner(message: Message) -> None:
             users.append(uid_str)
             data["users"] = users
 
-    # Активность по часам
     hour = str(now_msk().hour)
     hourly = data.get("hourly", {})
     hourly[hour] = hourly.get(hour, 0) + 1
     data["hourly"] = hourly
 
     _pending_chat_save = True
-
-
 
 # ============ ВЫДАЧА КАРТОЧКИ ============
 
@@ -1153,9 +1407,8 @@ async def give_card(message: Message, show_bonus_button: bool = True,
                     target_user_id: int | None = None,
                     reply_to_id: int | None = None) -> None:
     """
-    Выдаёт карточку.
-    target_user_id — если задан, карта выдаётся этому игроку (для бонуса
-    из callback, где message.from_user = бот).
+    Выдаёт карточку (фото / GIF / видео).
+    target_user_id — если задан, карта выдаётся этому игроку (для бонуса).
     reply_to_id — на какое сообщение ответить.
     """
     chat_id = message.chat.id
@@ -1172,6 +1425,7 @@ async def give_card(message: Message, show_bonus_button: bool = True,
         user_id = message.from_user.id
         user_name = message.from_user.first_name or "игрок"
 
+    # Кулдаун
     if not skip_cooldown:
         now = now_msk()
         last = user_cooldowns.get(user_id)
@@ -1202,24 +1456,46 @@ async def give_card(message: Message, show_bonus_button: bool = True,
 
     card_name = get_random_card_by_rarity(rarity)
 
+    # Если под редкость нет доступных карт — fallback на любую доступную
     if not card_name:
-        card_name = random.choice(list(cards_db.keys()))
+        available = []
+        now_check = now_msk()
+        for n, d in cards_db.items():
+            if d.get("hidden", False):
+                continue
+            until = d.get("available_until")
+            if until:
+                try:
+                    if now_check > parse_dt(until):
+                        continue
+                except Exception:
+                    pass
+            available.append(n)
+        if not available:
+            await bot.send_message(chat_id, "⚠️ Нет доступных карт!",
+                                   reply_to_message_id=reply_to_id)
+            return
+        card_name = random.choice(available)
         rarity = get_card_rarity(card_name)
 
     r_info = get_rarity(rarity) or {}
     rarity_emoji = r_info.get("emoji", "⚪")
     exp_reward, coins_reward = roll_reward(rarity)
 
+    # VIP-множители
     if has_active_vip(user_id):
         exp_reward = int(exp_reward * get_vip_exp_mult())
         coins_reward = int(coins_reward * get_vip_coins_mult())
 
+    # Апгрейд-бонусы
     coins_bonus = get_upgrade_bonus(user_id, "coins")
     exp_bonus = get_upgrade_bonus(user_id, "exp")
     coins_reward = int(coins_reward * (1 + coins_bonus))
     exp_reward = int(exp_reward * (1 + exp_bonus))
 
-    card_photo = get_card_photo(card_name)
+    # Ивенты
+    exp_reward, coins_reward = apply_event_buffs(exp_reward, coins_reward)
+
     is_duplicate = card_name in user_cards.get(user_id, [])
 
     user_cards.setdefault(user_id, []).append(card_name)
@@ -1277,159 +1553,49 @@ async def give_card(message: Message, show_bonus_button: bool = True,
     if next_text:
         caption += f"\n\n<blockquote>{next_text}</blockquote>"
 
+    # Кнопка «🎁 Бонус» — только если запрошена и доступна
     kb = None
     if show_bonus_button:
         if await is_bonus_available(user_id):
             kb = InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(
-                    text="🎁 Бонус",
+                    text=get_button("bonus_button"),
                     callback_data=f"bonus_from_card:{user_id}",
                 )],
             ])
 
-    if card_photo:
+    # Отправка медиа
+    media_type, media = get_card_media(card_name)
+
+    if media:
         try:
-            await bot.send_photo(
-                chat_id, card_photo, caption=caption,
-                reply_markup=kb, parse_mode=ParseMode.HTML,
-                reply_to_message_id=reply_to_id,
-            )
+            if media_type == "animation":
+                await bot.send_animation(
+                    chat_id, media, caption=caption,
+                    reply_markup=kb, parse_mode=ParseMode.HTML,
+                    reply_to_message_id=reply_to_id,
+                )
+            elif media_type == "video":
+                await bot.send_video(
+                    chat_id, media, caption=caption,
+                    reply_markup=kb, parse_mode=ParseMode.HTML,
+                    reply_to_message_id=reply_to_id,
+                )
+            else:
+                await bot.send_photo(
+                    chat_id, media, caption=caption,
+                    reply_markup=kb, parse_mode=ParseMode.HTML,
+                    reply_to_message_id=reply_to_id,
+                )
             log_action(user_id, "Получил карту", f"{card_name} [{rarity}]")
             return
         except Exception as e:
-            logging.warning(f"Не удалось отправить фото: {e}")
+            logging.warning(f"Не удалось отправить медиа {media_type}: {e}")
 
+    # Fallback — текст
     await bot.send_message(chat_id, caption, reply_markup=kb,
                            parse_mode=ParseMode.HTML,
                            reply_to_message_id=reply_to_id)
-    log_action(user_id, "Получил карту", f"{card_name} [{rarity}]")
-
-    if not skip_cooldown:
-        now = now_msk()
-        last = user_cooldowns.get(user_id)
-        cooldown = get_cooldown_for_user(user_id)
-
-        if last and cooldown > 0:
-            next_time = last + timedelta(seconds=cooldown)
-            if now < next_time:
-                remaining = int((next_time - now).total_seconds())
-                text = get_text("card_cooldown").format(
-                    name=escape_html(user_name),
-                    time=format_time(remaining),
-                )
-                await message.reply(text, parse_mode=ParseMode.HTML)
-                return
-
-    if not cards_db:
-        await message.reply("⚠️ В базе пока нет карточек!")
-        return
-
-    rarity = roll_rarity()
-    if not rarity:
-        await message.reply("⚠️ В настройках нет ни одной редкости!")
-        return
-
-    card_name = get_random_card_by_rarity(rarity)
-
-    if not card_name:
-        card_name = random.choice(list(cards_db.keys()))
-        rarity = get_card_rarity(card_name)
-
-    r_info = get_rarity(rarity) or {}
-    rarity_emoji = r_info.get("emoji", "⚪")
-    exp_reward, coins_reward = roll_reward(rarity)
-
-    # VIP-множители
-    if has_active_vip(user_id):
-        exp_reward = int(exp_reward * get_vip_exp_mult())
-        coins_reward = int(coins_reward * get_vip_coins_mult())
-
-    # Апгрейд-бонусы
-    coins_bonus = get_upgrade_bonus(user_id, "coins")
-    exp_bonus = get_upgrade_bonus(user_id, "exp")
-    coins_reward = int(coins_reward * (1 + coins_bonus))
-    exp_reward = int(exp_reward * (1 + exp_bonus))
-
-    card_photo = get_card_photo(card_name)
-    is_duplicate = card_name in user_cards.get(user_id, [])
-
-    user_cards.setdefault(user_id, []).append(card_name)
-    save_user_cards()
-
-    user_coins[user_id] = user_coins.get(user_id, 0) + coins_reward
-    save_coins()
-
-    user_exp[user_id] = user_exp.get(user_id, 0) + exp_reward
-    save_exp()
-
-    if not skip_cooldown:
-        cooldown = get_cooldown_for_user(user_id)
-        if cooldown > 0:
-            user_cooldowns[user_id] = now_msk()
-            save_user_cooldowns()
-
-    collection = len(set(user_cards[user_id]))
-    total = len(cards_db)
-
-    dup_block = ""
-    if is_duplicate:
-        dup_block = f"<blockquote>{get_text('card_dup')}</blockquote>\n\n"
-
-    try:
-        quote = get_text("card_quote").format(
-            emoji=rarity_emoji,
-            rarity=rarity,
-            collection=collection,
-            total=total,
-            exp=exp_reward,
-            coins=coins_reward,
-        )
-        title = get_text("card_caption").format(
-            name=escape_html(user_name),
-            card=escape_html(card_name),
-        )
-        if next_text_override is not None:
-            next_text = next_text_override
-        else:
-            next_text = get_text("next_card").format(
-                time=format_time(get_cooldown_for_user(user_id)) if get_cooldown_for_user(user_id) > 0 else "∞"
-            )
-    except (KeyError, IndexError, ValueError):
-        quote = f"{rarity_emoji} {rarity} | +{exp_reward}💎 +{coins_reward}💸"
-        title = f"👤 {escape_html(user_name)}, карточка «{escape_html(card_name)}»"
-        next_text = ""
-
-    caption = (
-        f"{title}\n\n"
-        f"{dup_block}"
-        f"<blockquote>{quote}</blockquote>"
-    )
-    if next_text:
-        caption += f"\n\n<blockquote>{next_text}</blockquote>"
-
-    # Кнопка бонуса — только если запрошена и доступна
-    kb = None
-    if show_bonus_button:
-        if await is_bonus_available(user_id):
-            kb = InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(
-                    text="🎁 Бонус",
-                    callback_data=f"bonus_from_card:{user_id}",
-                )],
-            ])
-
-    if card_photo:
-        try:
-            await message.reply_photo(
-                photo=card_photo, caption=caption,
-                reply_markup=kb, parse_mode=ParseMode.HTML,
-            )
-            log_action(user_id, "Получил карту", f"{card_name} [{rarity}]")
-            return
-        except Exception as e:
-            logging.warning(f"Не удалось отправить фото: {e}")
-
-    await message.reply(caption, reply_markup=kb, parse_mode=ParseMode.HTML)
     log_action(user_id, "Получил карту", f"{card_name} [{rarity}]")
     
     
@@ -1510,9 +1676,10 @@ async def show_inventory(chat_id: int, user_id: int, page: int = 0,
     for idx_in_page, card_name in enumerate(page_items):
         count = counts[card_name]
         rarity = get_card_rarity(card_name)
+        icon = get_card_media_icon(card_name)
         global_idx = start + idx_in_page
         buttons.append([InlineKeyboardButton(
-            text=f"{card_name} [{rarity}] — {count} шт.",
+            text=f"{icon} {card_name} [{rarity}] — {count} шт.",
             callback_data=f"inv_open:{user_id}:{page}:{global_idx}",
         )])
 
@@ -1524,7 +1691,10 @@ async def show_inventory(chat_id: int, user_id: int, page: int = 0,
         nav.append(InlineKeyboardButton(text="▶️", callback_data=f"inv_nav:{user_id}:{page + 1}"))
     buttons.append(nav)
 
-    buttons.append([InlineKeyboardButton(text="❌ Закрыть", callback_data=f"inv_close:{user_id}")])
+    buttons.append([InlineKeyboardButton(
+        text=get_button("inv_close"),
+        callback_data=f"inv_close:{user_id}",
+    )])
 
     text = (
         f"🎒 <b>ВАШ ИНВЕНТАРЬ</b>\n"
@@ -1564,7 +1734,7 @@ async def show_inventory_card(chat_id: int, user_id: int, page: int,
 
     rarity = get_card_rarity(card_name)
     price = get_sell_price(rarity)
-    photo = get_card_photo(card_name)
+    media_type, media = get_card_media(card_name)
 
     caption = (
         f"🃏 <b>{escape_html(card_name)}</b>\n\n"
@@ -1573,42 +1743,70 @@ async def show_inventory_card(chat_id: int, user_id: int, page: int,
         f"💰 Цена за 1: <b>{price}</b> монет"
     )
 
-    markup = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(
-            text=f"💸 Продать 1 шт. (+{price})",
+    buttons = []
+    if is_feature_enabled("sell_cards", user_id) and price > 0:
+        buttons.append([InlineKeyboardButton(
+            text=get_button("sell_one", price=price),
             callback_data=f"inv_sell_1:{user_id}:{page}:{global_idx}",
-        )],
-        [InlineKeyboardButton(
-            text=f"💰 Продать всё (+{price * count})",
+        )])
+        buttons.append([InlineKeyboardButton(
+            text=get_button("sell_all", total=price * count),
             callback_data=f"inv_sell_all:{user_id}:{page}:{global_idx}",
-        )],
-        [InlineKeyboardButton(
-            text="🔙 Назад",
-            callback_data=f"inv_back:{user_id}:{page}",
-        )],
-    ])
+        )])
+    else:
+        buttons.append([InlineKeyboardButton(
+            text="❌ Продажа недоступна",
+            callback_data="inv_noop",
+        )])
 
-    if photo:
+    buttons.append([InlineKeyboardButton(
+        text=get_button("inv_back"),
+        callback_data=f"inv_back:{user_id}:{page}",
+    )])
+
+    markup = InlineKeyboardMarkup(inline_keyboard=buttons)
+
+    # Редактируем сообщение с учётом типа медиа
+    if media:
         try:
-            await bot.edit_message_media(
-                chat_id=chat_id,
-                message_id=message_id,
-                media=InputMediaPhoto(media=photo, caption=caption, parse_mode=ParseMode.HTML),
-                reply_markup=markup,
-            )
-            return
+            if media_type == "photo":
+                await bot.edit_message_media(
+                    chat_id=chat_id,
+                    message_id=message_id,
+                    media=InputMediaPhoto(media=media, caption=caption, parse_mode=ParseMode.HTML),
+                    reply_markup=markup,
+                )
+                return
+            else:
+                # GIF/видео — удаляем и отправляем заново
+                await bot.delete_message(chat_id, message_id)
+                if media_type == "animation":
+                    await bot.send_animation(chat_id, media, caption=caption,
+                                             reply_markup=markup, parse_mode=ParseMode.HTML)
+                else:
+                    await bot.send_video(chat_id, media, caption=caption,
+                                         reply_markup=markup, parse_mode=ParseMode.HTML)
+                return
         except Exception:
             try:
                 await bot.delete_message(chat_id, message_id)
             except Exception:
                 pass
             try:
-                await bot.send_photo(chat_id, photo, caption=caption,
-                                     reply_markup=markup, parse_mode=ParseMode.HTML)
+                if media_type == "animation":
+                    await bot.send_animation(chat_id, media, caption=caption,
+                                             reply_markup=markup, parse_mode=ParseMode.HTML)
+                elif media_type == "video":
+                    await bot.send_video(chat_id, media, caption=caption,
+                                         reply_markup=markup, parse_mode=ParseMode.HTML)
+                else:
+                    await bot.send_photo(chat_id, media, caption=caption,
+                                         reply_markup=markup, parse_mode=ParseMode.HTML)
                 return
             except Exception:
                 pass
 
+    # Fallback — текст
     try:
         await bot.edit_message_text(caption, chat_id=chat_id, message_id=message_id,
                                     reply_markup=markup, parse_mode=ParseMode.HTML)
@@ -1631,6 +1829,7 @@ def _get_inventory_card_by_idx(user_id: int, global_idx: int):
     name = sorted_cards[global_idx]
     return name, counts.get(name, 0)
 
+# ============ CALLBACK'И ИНВЕНТАРЯ ============
 
 @router.callback_query(F.data == "inv_noop")
 async def inv_noop(callback: CallbackQuery) -> None:
@@ -1735,6 +1934,10 @@ async def inv_sell_one(callback: CallbackQuery) -> None:
         await callback.answer(get_text("wrong_user"), show_alert=True)
         return
 
+    if not is_feature_enabled("sell_cards", owner_id):
+        await callback.answer("❌ Продажа карт выключена", show_alert=True)
+        return
+
     card_name, count = _get_inventory_card_by_idx(owner_id, global_idx)
     if not card_name or count <= 0:
         await callback.answer("❌ Карта не найдена", show_alert=True)
@@ -1777,6 +1980,10 @@ async def inv_sell_all(callback: CallbackQuery) -> None:
 
     if callback.from_user.id != owner_id:
         await callback.answer(get_text("wrong_user"), show_alert=True)
+        return
+
+    if not is_feature_enabled("sell_cards", owner_id):
+        await callback.answer("❌ Продажа карт выключена", show_alert=True)
         return
 
     card_name, count = _get_inventory_card_by_idx(owner_id, global_idx)
@@ -1893,7 +2100,7 @@ async def show_vip_description(chat_id: int, user_id: int,
 
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(
-            text=f"💳 Купить за {price} ⭐",
+            text=get_button("vip_buy", price=price),
             callback_data=f"vip_buy:{user_id}",
         )],
     ])
@@ -1958,7 +2165,13 @@ async def got_payment(message: Message) -> None:
         return
 
     days = get_vip_duration_days()
-    expires = now_msk() + timedelta(days=days)
+
+    # Продлеваем от текущей даты окончания, если есть
+    existing = user_vip_promos.get(user_id, {}).get("expires_at")
+    base = now_msk()
+    if existing and existing > base:
+        base = existing
+    expires = base + timedelta(days=days)
     user_vip_promos[user_id] = {"expires_at": expires}
     save_vip_promos()
 
@@ -2078,7 +2291,7 @@ async def adm_vip_give(callback: CallbackQuery, state: FSMContext) -> None:
     await state.update_data(vip_action="give")
     await callback.message.answer(
         f"⭐ <b>Выдать VIP</b>\n{THICK_LINE}\n"
-        f"Отправьте <b>ID игрока</b>.\n\n<i>Отмена: /cancel</i>",
+        f"Отправьте <b>ID</b> или <b>@username</b> игрока.\n\n<i>Отмена: /cancel</i>",
         parse_mode=ParseMode.HTML,
     )
 
@@ -2093,9 +2306,25 @@ async def adm_vip_take(callback: CallbackQuery, state: FSMContext) -> None:
     await state.update_data(vip_action="take")
     await callback.message.answer(
         f"⭐ <b>Забрать VIP</b>\n{THICK_LINE}\n"
-        f"Отправьте <b>ID игрока</b>.\n\n<i>Отмена: /cancel</i>",
+        f"Отправьте <b>ID</b> или <b>@username</b> игрока.\n\n<i>Отмена: /cancel</i>",
         parse_mode=ParseMode.HTML,
     )
+
+
+async def _resolve_target_id(raw: str) -> int | None:
+    """Понимает ID и @username. Концепт 8/10."""
+    raw = raw.strip()
+    try:
+        return int(raw)
+    except ValueError:
+        pass
+    if raw.startswith("@"):
+        try:
+            ch = await bot.get_chat(raw)
+            return ch.id
+        except Exception as e:
+            print(f"[RESOLVE] @{raw}: {e}")
+    return None
 
 
 @router.message(VipAdmin.waiting_user_id)
@@ -2108,12 +2337,13 @@ async def adm_vip_user_id(message: Message, state: FSMContext) -> None:
         await message.reply("❌ Отменено.")
         return
     if not message.text:
-        await message.reply("❌ Отправьте ID числом.")
+        await message.reply("❌ Введите ID или @username.")
         return
-    try:
-        target_id = int(message.text.strip())
-    except ValueError:
-        await message.reply("❌ ID должен быть числом.")
+
+    target_id = await _resolve_target_id(message.text)
+
+    if not target_id:
+        await message.reply("❌ Не удалось определить игрока. Попробуйте снова (или /cancel):")
         return
 
     data = await state.get_data()
@@ -2128,6 +2358,7 @@ async def adm_vip_user_id(message: Message, state: FSMContext) -> None:
         save_vip_promos()
 
         if had:
+            log_action(message.from_user.id, "Забрал VIP (админ)", str(target_id))
             await message.reply(
                 f"✅ <b>VIP забран</b>\n{THICK_LINE}\n"
                 f"🆔 <code>{target_id}</code>",
@@ -2184,6 +2415,7 @@ async def adm_vip_days(message: Message, state: FSMContext) -> None:
         user_vip_promos.pop(target_id, None)
         save_vip()
         save_vip_promos()
+        log_action(message.from_user.id, "Выдал VIP навсегда (админ)", str(target_id))
         await message.reply(
             f"✅ <b>VIP выдан навсегда</b>\n{THICK_LINE}\n"
             f"🆔 <code>{target_id}</code>",
@@ -2206,6 +2438,7 @@ async def adm_vip_days(message: Message, state: FSMContext) -> None:
     expires = base + timedelta(days=days)
     user_vip_promos[target_id] = {"expires_at": expires}
     save_vip_promos()
+    log_action(message.from_user.id, "Выдал VIP (админ)", f"{target_id} на {days} дн.")
 
     await message.reply(
         f"✅ <b>VIP выдан на {days} дней</b>\n{THICK_LINE}\n"
@@ -2223,7 +2456,6 @@ async def adm_vip_days(message: Message, state: FSMContext) -> None:
         )
     except Exception:
         pass
-
 
 # ============ НАСТРОЙКИ VIP ============
 
@@ -2294,7 +2526,6 @@ async def adm_vip_field(callback: CallbackQuery, state: FSMContext) -> None:
         f"{prompt}\n\n<i>Отмена: /cancel</i>",
         parse_mode=ParseMode.HTML,
     )
-
 
 # ============ VIP-НАГРАДЫ: СПИСОК ============
 
@@ -2603,7 +2834,6 @@ async def adm_vr_type(callback: CallbackQuery, state: FSMContext) -> None:
         parse_mode=ParseMode.HTML,
     )
 
-
 # ============ ВЫБОР КАРТЫ ДЛЯ VIP-НАГРАДЫ ============
 
 async def show_vip_card_picker(chat_id: int, page: int = 0,
@@ -2632,9 +2862,10 @@ async def show_vip_card_picker(chat_id: int, page: int = 0,
         rarity = get_card_rarity(card_name)
         info = get_rarity(rarity) or {}
         emoji = info.get("emoji", "❔")
+        icon = get_card_media_icon(card_name)
         global_idx = start + idx_in_page
         buttons.append([InlineKeyboardButton(
-            text=f"{emoji} {card_name} [{rarity}]",
+            text=f"{icon} {emoji} {card_name} [{rarity}]",
             callback_data=f"adm_vr_pick_card:{global_idx}",
         )])
 
@@ -2775,7 +3006,7 @@ async def _send_bonus_subscription_msg(
     cooldown: int,
     reply_to: int | None = None,
 ) -> None:
-    """Сообщение с кнопками подписки (как в oka.py)."""
+    """Сообщение с кнопками подписки."""
     markup = InlineKeyboardMarkup(inline_keyboard=[])
 
     if not ch_ok:
@@ -2865,7 +3096,7 @@ async def bonus_command(message: Message) -> None:
     user_bonus[user_id] = {"last_used": now_msk().isoformat()}
     save_bonus()
 
-    # Выдаём карту игроку
+    # Выдаём карту игроку (без кнопки «🎁 Бонус», без кулдауна карт)
     next_text = get_text("next_bonus").format(time=format_time(cooldown))
     await give_card(message, show_bonus_button=False, skip_cooldown=True,
                     next_text_override=next_text,
@@ -2875,9 +3106,8 @@ async def bonus_command(message: Message) -> None:
 
 @router.callback_query(F.data == "bonus_check")
 async def bonus_check_callback(callback: CallbackQuery) -> None:
-    """Проверка подписки. Админам кулдаун не мешает."""
+    """Проверка подписки."""
     user_id = callback.from_user.id
-    user_name = callback.from_user.first_name or "игрок"
     cooldown = BONUS_COOLDOWN
 
     # Кулдаун (админам не мешает)
@@ -2907,11 +3137,6 @@ async def bonus_check_callback(callback: CallbackQuery) -> None:
                     next_text_override=next_text,
                     target_user_id=user_id,
                     reply_to_id=None)
-
-    try:
-        await callback.message.edit_reply_markup(reply_markup=None)
-    except Exception:
-        pass
 
     # Убираем кнопки из старого сообщения
     try:
@@ -3016,7 +3241,7 @@ async def promo_user_command(message: Message) -> None:
             await message.reply(f"❌ Промокод «{code}» не найден!")
             return
 
-        # Срок
+        # Срок действия
         expires_at = promo.get("expires_at")
         if expires_at:
             try:
@@ -3038,17 +3263,27 @@ async def promo_user_command(message: Message) -> None:
                 )
                 return
 
-        # Лимит
-        if promo.get("used", 0) >= promo.get("activations", 1):
+        # Лимит активаций (концепт 45 — расширенный лимит)
+        max_activations = promo.get("activations", 1)
+        used_count = promo.get("used", 0)
+        if used_count >= max_activations:
             await message.reply("❌ Лимит активаций промокода исчерпан!")
             return
 
-        # Повторно
-        if user_id in promo.get("used_by", []) and not is_admin(user_id):
+        # Лимит на пользователя (концепт 45)
+        user_limit = promo.get("per_user_limit", 1)
+        user_activations = promo.get("used_by", []).count(user_id) if promo.get("used_by") else 0
+        # used_by хранится как список — считаем сколько раз этот user_id там
+        if isinstance(promo.get("used_by"), list):
+            user_activations = promo["used_by"].count(user_id)
+        else:
+            user_activations = 1 if user_id in (promo.get("used_by") or []) else 0
+
+        if user_activations >= user_limit:
             await message.reply("❌ Вы уже использовали этот промокод!")
             return
 
-        # Ютуберский
+        # Ютуберский — 1 раз в жизни
         if promo.get("youtuber") and user_id in youtuber_activated_by:
             await message.reply(
                 "❌ <b>Вы уже получили ранее ютуберский промокод!</b>\n\n"
@@ -3089,10 +3324,11 @@ async def promo_user_command(message: Message) -> None:
             user_vip_promos[user_id] = {"expires_at": base + timedelta(days=vip_days)}
             save_vip_promos()
 
-        # Отмечаем
+        # Отмечаем использование
         promo["used"] = promo.get("used", 0) + 1
-        if user_id not in promo.get("used_by", []):
-            promo["used_by"] = promo.get("used_by", []) + [user_id]
+        if "used_by" not in promo or not isinstance(promo["used_by"], list):
+            promo["used_by"] = []
+        promo["used_by"].append(user_id)
         save_promos()
 
         if promo.get("youtuber"):
@@ -3110,7 +3346,8 @@ async def promo_user_command(message: Message) -> None:
         for c in given_cards:
             rarity = get_card_rarity(c)
             emoji = (get_rarity(rarity) or {}).get("emoji", "⚪")
-            lines.append(f"  {emoji} Карта «<b>{escape_html(c)}</b>» [{rarity}]")
+            icon = get_card_media_icon(c)
+            lines.append(f"  {icon} {emoji} Карта «<b>{escape_html(c)}</b>» [{rarity}]")
         if vip_days > 0:
             lines.append(f"  ⭐ VIP на <b>{vip_days}</b> дней")
 
@@ -3146,8 +3383,8 @@ async def promo_user_command(message: Message) -> None:
             await message.reply(f"❌ Ошибка: {e}")
         except Exception:
             pass
-
-
+            
+            
 # ============ ПРОМО-АДМИН: МЕНЮ ============
 
 @router.callback_query(F.data == "adm_promo_menu")
@@ -3168,7 +3405,6 @@ async def adm_promo_menu(callback: CallbackQuery) -> None:
         f"🎁 <b>ПРОМОКОДЫ</b>\n{THICK_LINE}\nВсего: <b>{len(promo_codes)}</b>",
         reply_markup=kb, parse_mode=ParseMode.HTML,
     )
-
 
 # ============ СОЗДАНИЕ ПРОМОКОДА ============
 
@@ -3205,9 +3441,11 @@ async def np_code(message: Message, state: FSMContext) -> None:
         await message.reply(f"❌ Промокод «{code}» уже есть. Введите другой:")
         return
 
-    await state.update_data(promo_code=code, coins=0, exp=0, vip_days=0,
-                             activations=1, youtuber=False,
-                             expires_at=None, time_from=None, time_to=None, cards=[])
+    await state.update_data(
+        promo_code=code, coins=0, exp=0, vip_days=0,
+        activations=1, per_user_limit=1, youtuber=False,
+        expires_at=None, time_from=None, time_to=None, cards=[]
+    )
     await state.set_state(NewPromo.waiting_coins)
     await message.reply(
         f"✅ Код: <code>{code}</code>\n{THICK_LINE}\n"
@@ -3286,7 +3524,8 @@ async def np_vip_days(message: Message, state: FSMContext) -> None:
     await state.update_data(vip_days=val)
     await state.set_state(NewPromo.waiting_activations)
     await message.reply(
-        f"🔁 <b>Сколько активаций разрешено?</b>\nВведите число (≥1):\n\n<i>/cancel</i>",
+        f"🔁 <b>Сколько активаций разрешено?</b>\n"
+        f"(общий лимит, ≥1)\n\nВведите число:\n\n<i>/cancel</i>",
         parse_mode=ParseMode.HTML,
     )
 
@@ -3312,14 +3551,23 @@ async def np_activations(message: Message, state: FSMContext) -> None:
     await state.set_state(NewPromo.waiting_cards)
     await show_promo_card_picker(message.chat.id, state, 0)
 
-
 # ============ ВЫБОР КАРТ ДЛЯ ПРОМОКОДА ============
 
 async def show_promo_card_picker(chat_id: int, state: FSMContext,
                                   page: int = 0,
                                   message_id: int | None = None) -> None:
     if not cards_db:
-        await bot.send_message(chat_id, "📭 База карт пуста.")
+        await bot.send_message(chat_id, "📭 База карт пуста. Пропускаю шаг.")
+        await state.set_state(NewPromo.waiting_date)
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="⏭ Пропустить", callback_data="np_skip_date")],
+        ])
+        await bot.send_message(
+            chat_id,
+            f"📅 <b>Дата окончания</b>\n"
+            f"Введите <code>ДД.ММ.ГГГГ</code> или «Пропустить»:\n\n<i>/cancel</i>",
+            reply_markup=kb, parse_mode=ParseMode.HTML,
+        )
         return
 
     data = await state.get_data()
@@ -3345,10 +3593,11 @@ async def show_promo_card_picker(chat_id: int, state: FSMContext,
         rarity = get_card_rarity(card_name)
         info = get_rarity(rarity) or {}
         emoji = info.get("emoji", "❔")
+        icon = get_card_media_icon(card_name)
         mark = "✅" if card_name in selected else "➕"
         global_idx = start + idx_in_page
         buttons.append([InlineKeyboardButton(
-            text=f"{mark} {emoji} {card_name} [{rarity}]",
+            text=f"{mark} {icon} {emoji} {card_name} [{rarity}]",
             callback_data=f"promo_cards_pick:{global_idx}",
         )])
 
@@ -3489,7 +3738,6 @@ async def promo_cards_cancel(callback: CallbackQuery, state: FSMContext) -> None
         pass
     await callback.message.answer("❌ Создание промокода отменено.")
 
-
 # ============ ДАТА И ВРЕМЯ ============
 
 @router.callback_query(F.data == "np_skip_date", NewPromo.waiting_date)
@@ -3572,7 +3820,6 @@ async def np_time(message: Message, state: FSMContext) -> None:
     await state.update_data(time_from=parts[0], time_to=parts[1])
     await finalize_new_promo(message.chat.id, state)
 
-
 # ============ ФИНАЛИЗАЦИЯ ПРОМОКОДА + QR ============
 
 async def finalize_new_promo(chat_id: int, state: FSMContext) -> None:
@@ -3592,6 +3839,7 @@ async def finalize_new_promo(chat_id: int, state: FSMContext) -> None:
         "cards": cards_selected,
         "vip_days": data.get("vip_days", 0),
         "activations": data.get("activations", 1),
+        "per_user_limit": data.get("per_user_limit", 1),
         "used": 0,
         "used_by": [],
         "youtuber": data.get("youtuber", False),
@@ -3613,7 +3861,8 @@ async def finalize_new_promo(chat_id: int, state: FSMContext) -> None:
         for c in cards_selected:
             rarity = get_card_rarity(c)
             emoji = (get_rarity(rarity) or {}).get("emoji", "⚪")
-            cards_lines.append(f"    {emoji} <b>{escape_html(c)}</b> [{rarity}]")
+            icon = get_card_media_icon(c)
+            cards_lines.append(f"    {icon} {emoji} <b>{escape_html(c)}</b> [{rarity}]")
         parts.append(f"  🃏 Карт: <b>{len(cards_selected)}</b>\n" + "\n".join(cards_lines))
 
     contents = "\n".join(parts) if parts else "  <i>пусто</i>"
@@ -3625,6 +3874,7 @@ async def finalize_new_promo(chat_id: int, state: FSMContext) -> None:
         f"{THICK_LINE}\n"
         f"🎁 Код: <code>{code}</code>\n"
         f"🔁 Активаций: <b>{promo_codes[code]['activations']}</b>\n"
+        f"👤 На игрока: <b>{promo_codes[code]['per_user_limit']}</b>\n"
         f"🎬 Ютуберский: {'✅ Да' if promo_codes[code]['youtuber'] else '❌ Нет'}\n"
         f"{THICK_LINE}\n"
         f"📦 <b>Состав:</b>\n"
@@ -3637,7 +3887,6 @@ async def finalize_new_promo(chat_id: int, state: FSMContext) -> None:
     qr_file = make_custom_qr(qr_text)
     if qr_file:
         try:
-            # Исправление: BytesIO → BufferedInputFile
             photo = BufferedInputFile(qr_file.getvalue(), filename="promo_qr.png")
             await bot.send_photo(chat_id, photo, caption=caption,
                                   parse_mode=ParseMode.HTML)
@@ -3680,7 +3929,6 @@ async def adm_promo_stats(callback: CallbackQuery) -> None:
         [InlineKeyboardButton(text="🔙 Назад", callback_data="adm_promo_menu")],
     ])
     await callback.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
-
 
 # ============ ПРОМО-РЕДАКТОР: СПИСОК ============
 
@@ -3740,6 +3988,7 @@ async def show_promo_edit(chat_id: int, user_id: int, message_id: int) -> None:
     vip_days = data.get("vip_days", 0)
     used = data.get("used", 0)
     acts = data.get("activations", 1)
+    per_user = data.get("per_user_limit", 1)
     yt = data.get("youtuber", False)
     cards = data.get("cards", [])
     expires_at = data.get("expires_at")
@@ -3761,6 +4010,7 @@ async def show_promo_edit(chat_id: int, user_id: int, message_id: int) -> None:
         f"🃏 Карт: <b>{len(cards)}</b>\n"
         f"⭐ VIP: <b>{vip_days} дн.</b>\n"
         f"🔁 Активаций: <b>{used}/{acts}</b>\n"
+        f"👤 На игрока: <b>{per_user}</b>\n"
         f"🎬 Ютубер: <b>{'✅' if yt else '❌'}</b>\n"
         f"📅 До: <b>{date_text}</b>\n"
         f"⏰ Время: <b>{time_text}</b>\n"
@@ -3772,9 +4022,12 @@ async def show_promo_edit(chat_id: int, user_id: int, message_id: int) -> None:
         [InlineKeyboardButton(text="💎 Опыт", callback_data="pm_edit_exp")],
         [InlineKeyboardButton(text="⭐ VIP дни", callback_data="pm_edit_vip")],
         [InlineKeyboardButton(text="🔁 Активации", callback_data="pm_edit_acts")],
+        [InlineKeyboardButton(text="👤 На игрока", callback_data="pm_edit_per_user")],
         [InlineKeyboardButton(text="🎬 Ютубер", callback_data="pm_edit_yt")],
         [InlineKeyboardButton(text="📅 Дата", callback_data="pm_edit_date")],
         [InlineKeyboardButton(text="⏰ Время", callback_data="pm_edit_time")],
+        [InlineKeyboardButton(text="🃏 Карты", callback_data="pm_edit_cards")],
+        [InlineKeyboardButton(text="♻️ Сбросить used_by", callback_data="pm_edit_reset_used")],
         [InlineKeyboardButton(text="🔙 К списку", callback_data="adm_promo_editor")],
     ])
     try:
@@ -3782,7 +4035,6 @@ async def show_promo_edit(chat_id: int, user_id: int, message_id: int) -> None:
                                     reply_markup=kb, parse_mode=ParseMode.HTML)
     except Exception:
         await bot.send_message(chat_id, text, reply_markup=kb, parse_mode=ParseMode.HTML)
-
 
 # ============ РЕДАКТИРОВАНИЕ ПОЛЕЙ ПРОМО ============
 
@@ -3793,17 +4045,37 @@ async def pm_edit_field(callback: CallbackQuery, state: FSMContext) -> None:
         return
 
     field = callback.data.replace("pm_edit_", "")
+    code = pending_promo_edit.get(callback.from_user.id)
 
+    if not code or code not in promo_codes:
+        await callback.answer("❌ Сессия истекла", show_alert=True)
+        return
+
+    # Ютубер — сразу переключаем
     if field == "yt":
-        code = pending_promo_edit.get(callback.from_user.id)
-        if not code or code not in promo_codes:
-            await callback.answer("❌ Сессия истекла")
-            return
         promo_codes[code]["youtuber"] = not promo_codes[code].get("youtuber", False)
         save_promos()
         await callback.answer("✅ Переключено")
         await show_promo_edit(callback.message.chat.id, callback.from_user.id,
                               callback.message.message_id)
+        return
+
+    # Сброс used_by (концепт 46 — дать игрокам второй шанс)
+    if field == "reset_used":
+        promo_codes[code]["used_by"] = []
+        promo_codes[code]["used"] = 0
+        save_promos()
+        await callback.answer("✅ used_by и счётчик сброшены", show_alert=True)
+        await show_promo_edit(callback.message.chat.id, callback.from_user.id,
+                              callback.message.message_id)
+        return
+
+    # Карты — открываем пейкер
+    if field == "cards":
+        await callback.answer()
+        await state.update_data(pm_cards_mode=True)
+        await show_promo_edit_cards_picker(callback.message.chat.id, code, 0,
+                                            message_id=callback.message.message_id)
         return
 
     await callback.answer()
@@ -3815,6 +4087,7 @@ async def pm_edit_field(callback: CallbackQuery, state: FSMContext) -> None:
         "exp":   "💎 Сколько опыта? (число)",
         "vip":   "⭐ Сколько дней VIP? (число)",
         "acts":  "🔁 Сколько активаций? (≥1)",
+        "per_user": "👤 Сколько раз на 1 игрока? (≥1)",
         "date":  "📅 Дата окончания: <code>ДД.ММ.ГГГГ</code> или «нет»",
         "time":  "⏰ Время: <code>ЧЧ:ММ ЧЧ:ММ</code> или «весь день»",
     }
@@ -3854,6 +4127,8 @@ async def pm_edit_value(message: Message, state: FSMContext) -> None:
             promo_codes[code]["vip_days"] = max(0, int(text))
         elif field == "acts":
             promo_codes[code]["activations"] = max(1, int(text))
+        elif field == "per_user":
+            promo_codes[code]["per_user_limit"] = max(1, int(text))
         elif field == "date":
             if text.lower() in ("нет", "0", "-"):
                 promo_codes[code]["expires_at"] = None
@@ -3882,6 +4157,157 @@ async def pm_edit_value(message: Message, state: FSMContext) -> None:
     save_promos()
     await message.reply(f"✅ Обновлено: {field}")
 
+# ============ РЕДАКТОР КАРТ В ПРОМО ============
+
+async def show_promo_edit_cards_picker(chat_id: int, code: str, page: int = 0,
+                                        message_id: int | None = None) -> None:
+    if code not in promo_codes:
+        return
+    if not cards_db:
+        await bot.send_message(chat_id, "📭 База карт пуста.")
+        return
+
+    data = promo_codes[code]
+    selected = list(data.get("cards", []))
+
+    rarities_order = list(get_rarities().keys())
+    rarity_index = {name: i for i, name in enumerate(rarities_order)}
+
+    def sort_key(card_name: str):
+        r = get_card_rarity(card_name)
+        return (-rarity_index.get(r, 999), card_name)
+
+    all_cards = sorted(cards_db.keys(), key=sort_key)
+
+    total = len(all_cards)
+    total_pages = max(1, (total + PROMO_CARDS_PER_PAGE - 1) // PROMO_CARDS_PER_PAGE)
+    page = max(0, min(page, total_pages - 1))
+    start = page * PROMO_CARDS_PER_PAGE
+    page_items = all_cards[start:start + PROMO_CARDS_PER_PAGE]
+
+    buttons = []
+    for idx_in_page, card_name in enumerate(page_items):
+        rarity = get_card_rarity(card_name)
+        info = get_rarity(rarity) or {}
+        emoji = info.get("emoji", "❔")
+        icon = get_card_media_icon(card_name)
+        mark = "✅" if card_name in selected else "➕"
+        global_idx = start + idx_in_page
+        buttons.append([InlineKeyboardButton(
+            text=f"{mark} {icon} {emoji} {card_name} [{rarity}]",
+            callback_data=f"pm_cards_pick:{global_idx}",
+        )])
+
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton(text="◀️", callback_data=f"pm_cards_page:{page - 1}"))
+    nav.append(InlineKeyboardButton(text=f"{page + 1}/{total_pages}", callback_data="pm_cards_noop"))
+    if page < total_pages - 1:
+        nav.append(InlineKeyboardButton(text="▶️", callback_data=f"pm_cards_page:{page + 1}"))
+    buttons.append(nav)
+
+    buttons.append([InlineKeyboardButton(text="🔙 К промокоду", callback_data="pm_cards_back")])
+
+    text = (
+        f"🃏 <b>Карты промокода <code>{code}</code></b>\n"
+        f"{THICK_LINE}\n"
+        f"✅ — включена, ➕ — можно добавить\n"
+        f"Выбрано: <b>{len(selected)}</b>\n"
+        f"{THICK_LINE}\n"
+        f"Нажмите, чтобы добавить/убрать:"
+    )
+    markup = InlineKeyboardMarkup(inline_keyboard=buttons)
+
+    if message_id:
+        try:
+            await bot.edit_message_text(text, chat_id=chat_id, message_id=message_id,
+                                        reply_markup=markup, parse_mode=ParseMode.HTML)
+            return
+        except Exception:
+            pass
+    await bot.send_message(chat_id, text, reply_markup=markup, parse_mode=ParseMode.HTML)
+
+
+@router.callback_query(F.data == "pm_cards_noop")
+async def pm_cards_noop(callback: CallbackQuery) -> None:
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("pm_cards_page:"))
+async def pm_cards_page(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    code = pending_promo_edit.get(callback.from_user.id)
+    if not code:
+        await callback.answer("❌ Сессия истекла")
+        return
+    try:
+        page = int(callback.data.split(":", 1)[1])
+    except Exception:
+        await callback.answer("❌ Ошибка")
+        return
+    await callback.answer()
+    await show_promo_edit_cards_picker(callback.message.chat.id, code, page,
+                                        message_id=callback.message.message_id)
+
+
+@router.callback_query(F.data.startswith("pm_cards_pick:"))
+async def pm_cards_pick(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    code = pending_promo_edit.get(callback.from_user.id)
+    if not code or code not in promo_codes:
+        await callback.answer("❌ Сессия истекла")
+        return
+
+    try:
+        global_idx = int(callback.data.split(":", 1)[1])
+    except Exception:
+        await callback.answer("❌ Ошибка")
+        return
+
+    rarities_order = list(get_rarities().keys())
+    rarity_index = {name: i for i, name in enumerate(rarities_order)}
+
+    def sort_key(card_name: str):
+        r = get_card_rarity(card_name)
+        return (-rarity_index.get(r, 999), card_name)
+
+    all_cards = sorted(cards_db.keys(), key=sort_key)
+    if global_idx < 0 or global_idx >= len(all_cards):
+        await callback.answer("❌ Карта не найдена", show_alert=True)
+        return
+
+    card_name = all_cards[global_idx]
+    selected = list(promo_codes[code].get("cards", []))
+
+    if card_name in selected:
+        selected.remove(card_name)
+        await callback.answer(f"➖ Убрана: {card_name}")
+    else:
+        selected.append(card_name)
+        await callback.answer(f"➕ Добавлена: {card_name}")
+
+    promo_codes[code]["cards"] = selected
+    promo_codes[code].pop("card", None)
+    save_promos()
+
+    await show_promo_edit_cards_picker(callback.message.chat.id, code, 0,
+                                        message_id=callback.message.message_id)
+
+
+@router.callback_query(F.data == "pm_cards_back")
+async def pm_cards_back(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    code = pending_promo_edit.get(callback.from_user.id)
+    await callback.answer()
+    if code and code in promo_codes:
+        await show_promo_edit(callback.message.chat.id, callback.from_user.id,
+                              callback.message.message_id)
 
 # ============ УДАЛЕНИЕ ПРОМО ============
 
@@ -3925,19 +4351,22 @@ async def adm_promo_del(callback: CallbackQuery) -> None:
     promo = promo_codes[code]
     is_yt = promo.get("youtuber", False)
     used_by = promo.get("used_by", [])
+    if not isinstance(used_by, list):
+        used_by = []
 
     del promo_codes[code]
     save_promos()
 
     removed = 0
     if is_yt and used_by:
-        for uid in used_by:
+        for uid in set(used_by):
             if uid in youtuber_activated_by:
                 youtuber_activated_by.discard(uid)
                 removed += 1
         save_youtuber_users()
 
-        for uid in used_by:
+        # Уведомляем ютуберов
+        for uid in set(used_by):
             try:
                 await bot.send_message(
                     uid,
@@ -3975,19 +4404,22 @@ def _show_upgrade_menu_text(user_id: int) -> str:
     co_bonus = int(get_upgrade_bonus(user_id, "coins") * 100)
     ex_bonus = int(get_upgrade_bonus(user_id, "exp") * 100)
 
+    def fmt(cost):
+        return cost if isinstance(cost, str) else f"{cost:,}"
+
     return (
         f"⚡ <b>ПРОКАЧКА</b>\n"
         f"{THICK_LINE}\n"
         f"💸 Ваши монеты: <b>{coins:,}</b>\n\n"
         f"🔹 <b>Кулдаун карт</b> — ур. {cd_lvl}/{cd_max}\n"
         f"   Бонус: <b>−{cd_bonus}%</b>\n"
-        f"   Следующий: <b>{cd_cost if isinstance(cd_cost, str) else f'{cd_cost:,}'}</b>\n\n"
+        f"   Следующий: <b>{fmt(cd_cost)}</b>\n\n"
         f"🔹 <b>Монетки</b> — ур. {co_lvl}/{co_max}\n"
         f"   Бонус: <b>+{co_bonus}%</b>\n"
-        f"   Следующий: <b>{co_cost if isinstance(co_cost, str) else f'{co_cost:,}'}</b>\n\n"
+        f"   Следующий: <b>{fmt(co_cost)}</b>\n\n"
         f"🔹 <b>Опыт</b> — ур. {ex_lvl}/{ex_max}\n"
         f"   Бонус: <b>+{ex_bonus}%</b>\n"
-        f"   Следующий: <b>{ex_cost if isinstance(ex_cost, str) else f'{ex_cost:,}'}</b>\n"
+        f"   Следующий: <b>{fmt(ex_cost)}</b>\n"
         f"{THICK_LINE}\n"
         f"Выберите, что прокачать:"
     )
@@ -4004,19 +4436,19 @@ def _upgrade_menu_kb(user_id: int) -> InlineKeyboardMarkup:
 
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(
-            text=f"⏱ Кулдаун (ур. {cd_lvl}/{cd_max})",
+            text=get_button("upgrade_cooldown", lvl=cd_lvl, max=cd_max),
             callback_data=f"upg_cooldown:{user_id}",
         )],
         [InlineKeyboardButton(
-            text=f"💸 Монетки (ур. {co_lvl}/{co_max})",
+            text=get_button("upgrade_coins", lvl=co_lvl, max=co_max),
             callback_data=f"upg_coins:{user_id}",
         )],
         [InlineKeyboardButton(
-            text=f"💎 Опыт (ур. {ex_lvl}/{ex_max})",
+            text=get_button("upgrade_exp", lvl=ex_lvl, max=ex_max),
             callback_data=f"upg_exp:{user_id}",
         )],
         [InlineKeyboardButton(
-            text="❌ Закрыть",
+            text=get_button("upgrade_close"),
             callback_data=f"upg_close:{user_id}",
         )],
     ])
@@ -4045,10 +4477,6 @@ async def upgrade_command(message: Message) -> None:
 
 @router.callback_query(F.data.startswith("upg_") & ~F.data.startswith("upg_close"))
 async def upgrade_callback(callback: CallbackQuery) -> None:
-    if not is_admin(callback.from_user.id):
-        # Это не админ-кнопка — обычный игрок тоже может
-        pass
-
     try:
         parts = callback.data.split(":")
         if len(parts) < 2:
@@ -4062,14 +4490,6 @@ async def upgrade_callback(callback: CallbackQuery) -> None:
 
     if callback.from_user.id != owner_id:
         await callback.answer(get_text("wrong_user"), show_alert=True)
-        return
-
-    if action == "close":
-        await callback.answer("Закрыто")
-        try:
-            await callback.message.delete()
-        except Exception:
-            pass
         return
 
     user_id = callback.from_user.id
@@ -4148,7 +4568,7 @@ async def upgrade_close(callback: CallbackQuery) -> None:
 # ============ ТРЕЙД ============
 
 def _parse_trade_command(text: str):
-    """Парсит команду вида «дать @user 100 М» или «дать 100 О»."""
+    """Парсит «дать @user 100 М» / «дать 100 О» / «Дать 100 м»."""
     if not text:
         return None
     m = TRADE_TRIGGER_RE.match(text.strip())
@@ -4170,10 +4590,21 @@ def _parse_trade_command(text: str):
 
 
 async def _find_user_by_username(username: str) -> int | None:
-    """Ищет игрока по @username среди известных."""
+    """Ищет игрока по @username. Сначала прямой запрос к Telegram, потом перебор."""
     if not username:
         return None
-    uname = username.lstrip("@").lower()
+
+    # Прямой запрос (работает для публичных @username)
+    uname_clean = username.lstrip("@")
+    if uname_clean:
+        try:
+            ch = await bot.get_chat(f"@{uname_clean}")
+            return ch.id
+        except Exception:
+            pass
+
+    # Fallback — перебор по сохранённым
+    uname = uname_clean.lower()
     all_uids = set(user_coins.keys()) | set(user_exp.keys()) | set(user_cards.keys())
     for uid in all_uids:
         try:
@@ -4186,7 +4617,7 @@ async def _find_user_by_username(username: str) -> int | None:
 
 
 def _do_trade_currency(from_id: int, to_id: int, amount: int, currency: str) -> tuple[bool, str]:
-    """Перевод валюты. Возвращает (успех, сообщение)."""
+    """Перевод валюты. Возвращает (успех, сообщение/метка)."""
     if from_id == to_id:
         return False, "❌ Нельзя передать самому себе."
     if amount <= 0:
@@ -4245,9 +4676,10 @@ async def trade_help_command(message: Message) -> None:
     await message.reply(text, parse_mode=ParseMode.HTML)
 
 
-@router.message(F.text.regexp(r"^\s*дать\s+(?:@\w+\s+)?\d+\s*[ОоOoМмMm]\s*$"))
+# ⚠️ ФИКС: используем TRADE_CURRENCY_PATTERN (с IGNORECASE)
+@router.message(F.text.regexp(TRADE_CURRENCY_PATTERN))
 async def trade_currency_command(message: Message) -> None:
-    """Обработчик «дать 100 М» / «дать @user 100 О»."""
+    """Обработчик «дать 100 М» / «Дать @user 100 О» (регистр не важен)."""
     if not is_feature_enabled("trade", message.from_user.id):
         return
     parsed = _parse_trade_command(message.text)
@@ -4319,7 +4751,6 @@ async def trade_currency_command(message: Message) -> None:
         f"🔢 Сумма: <b>{amount:,}</b>",
         parse_mode=ParseMode.HTML,
     )
-
 
 # ============ ТРЕЙД КАРТ ============
 
@@ -4422,8 +4853,9 @@ async def _show_trade_cards_page(chat_id: int, user_id: int,
         global_idx = start + idx_in_page
         rarity = get_card_rarity(card_name)
         emoji = (get_rarity(rarity) or {}).get("emoji", "⚪")
+        icon = get_card_media_icon(card_name)
         markup.inline_keyboard.append([InlineKeyboardButton(
-            text=f"{emoji} {card_name} [{rarity}] — {count} шт.",
+            text=f"{icon} {emoji} {card_name} [{rarity}] — {count} шт.",
             callback_data=f"tc_pick:{user_id}:{global_idx}",
         )])
 
@@ -4553,6 +4985,7 @@ async def tc_pick(callback: CallbackQuery) -> None:
 
     rarity = get_card_rarity(card_name)
     emoji = (get_rarity(rarity) or {}).get("emoji", "⚪")
+    icon = get_card_media_icon(card_name)
     remaining = user_cards.get(owner_id, []).count(card_name)
 
     await callback.answer("✅ Карточка передана!", show_alert=True)
@@ -4563,7 +4996,7 @@ async def tc_pick(callback: CallbackQuery) -> None:
         f"✅ <b>Перевод карточки выполнен!</b>\n"
         f"{THICK_LINE}\n"
         f"👤 Получатель: {target_link}\n"
-        f"🃏 Карточка: {emoji} <b>{escape_html(card_name)}</b>\n"
+        f"🃏 Карточка: {icon} {emoji} <b>{escape_html(card_name)}</b>\n"
         f"🎨 Редкость: <b>{rarity}</b>\n"
         f"{THICK_LINE}\n"
         f"📦 У вас осталось: <b>{remaining} шт.</b>"
@@ -4578,10 +5011,10 @@ async def tc_pick(callback: CallbackQuery) -> None:
     pending_card_trades.pop(owner_id, None)
     
     
-medals_list = ["🥇", "🥈", "🥉"]
-    
-    
 # ============ СТАТИСТИКА: ХЕЛПЕРЫ ============
+
+medals_list = ["🥇", "🥈", "🥉"]
+
 
 def _all_players_ids() -> set:
     """Все известные ID игроков."""
@@ -4630,10 +5063,7 @@ def _get_top_players(field: str, limit: int = 5) -> list:
         return []
 
     sorted_list = sorted(data.items(), key=lambda x: x[1], reverse=True)[:limit]
-    result = []
-    for uid, value in sorted_list:
-        result.append((uid, value))
-    return result
+    return list(sorted_list)
 
 
 def _get_top_by_cards(limit: int = 5) -> list:
@@ -4659,7 +5089,7 @@ def _get_top_by_upgrade(limit: int = 5) -> list:
 
 
 async def _get_user_display(uid: int) -> str:
-    """Имя игрока для отображения."""
+    """Имя игрока для отображения (с @username)."""
     try:
         ch = await bot.get_chat(uid)
         name = ch.first_name or f"ID {uid}"
@@ -4671,13 +5101,50 @@ async def _get_user_display(uid: int) -> str:
 
 
 async def _get_user_display_short(uid: int) -> str:
-    """Только имя, без @username (для топов)."""
+    """Только имя, без @username (для топов, концепт 1)."""
     try:
         ch = await bot.get_chat(uid)
         return ch.first_name or f"ID {uid}"
     except Exception:
         return f"ID {uid}"
 
+# ============ СТАТИСТИКА: МЕНЮ ============
+
+@router.callback_query(F.data == "adm_stats_menu")
+async def adm_stats_menu(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+
+    econ = _get_economy_stats()
+    online = len(get_online_players(15))
+    open_reports = len([r for r in reports if r.get("status") == "open"])
+
+    text = (
+        f"📊 <b>СТАТИСТИКА</b>\n"
+        f"{THICK_LINE}\n"
+        f"👥 Игроков: <b>{econ['total_users']:,}</b>\n"
+        f"🟢 Онлайн: <b>{online}</b>\n"
+        f"🃏 Карт в базе: <b>{len(cards_db)}</b>\n"
+        f"💬 Чатов: <b>{len(chat_activity)}</b>\n"
+        f"⚠️ Жалоб открытых: <b>{open_reports}</b>\n"
+        f"{THICK_LINE}\n"
+        f"Выберите раздел:"
+    )
+
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📈 Общая статистика", callback_data="adm_stats_general")],
+        [InlineKeyboardButton(text="🎲 Редкости", callback_data="adm_stats_rarity")],
+        [InlineKeyboardButton(text="🏆 Топы игроков", callback_data="adm_stats_top")],
+        [InlineKeyboardButton(text="💰 Игроки в минусе", callback_data="adm_stats_negative")],
+        [InlineKeyboardButton(text="💬 Активность чатов", callback_data="adm_stats_chats")],
+        [InlineKeyboardButton(text="🔙 Назад", callback_data="adm_back")],
+    ])
+    try:
+        await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+    except Exception:
+        await callback.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
 
 # ============ СТАТИСТИКА: ОБЩАЯ ============
 
@@ -4715,6 +5182,13 @@ async def adm_stats_general(callback: CallbackQuery) -> None:
                 top_chat_msgs = msgs
                 top_chat_name = data.get("title", f"Чат {cid}")
 
+    # Ивенты
+    active_events = get_active_events()
+    events_text = ", ".join(e.get("name", "?") for e in active_events) if active_events else "нет"
+
+    # Жалобы
+    open_reports = len([r for r in reports if r.get("status") == "open"])
+
     text = (
         f"📊 <b>ОБЩАЯ СТАТИСТИКА</b>\n"
         f"{THICK_LINE}\n"
@@ -4744,6 +5218,9 @@ async def adm_stats_general(callback: CallbackQuery) -> None:
         f"🎁 <b>Разное:</b>\n"
         f"<blockquote>"
         f"Промокодов: <b>{len(promo_codes)}</b>\n"
+        f"Жалоб открытых: <b>{open_reports}</b>\n"
+        f"Заблокировано: <b>{len(blocked_users)}</b>\n"
+        f"Активные ивенты: <b>{escape_html(events_text)}</b>\n"
         f"Движуха: <b>{'✅ АКТИВНА' if is_movement_active() else '❌ выкл'}</b>\n"
         f"</blockquote>\n"
         f"{THICK_LINE}"
@@ -4756,7 +5233,6 @@ async def adm_stats_general(callback: CallbackQuery) -> None:
         await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
     except Exception:
         await callback.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
-
 
 # ============ СТАТИСТИКА: РЕДКОСТИ ============
 
@@ -4776,10 +5252,13 @@ async def adm_stats_rarity(callback: CallbackQuery) -> None:
         count = stats.get(rarity, 0)
         pct = count * 100 / total
         chance = info.get("chance", 0)
+        avg_exp = (info.get("exp", [0, 0])[0] + info.get("exp", [0, 0])[1]) // 2
+        avg_coins = (info.get("coins", [0, 0])[0] + info.get("coins", [0, 0])[1]) // 2
         lines.append(
             f"{emoji} <b>{rarity}</b>\n"
             f"   🃏 В обороте: <b>{count:,}</b> ({pct:.1f}%)\n"
-            f"   🎲 Шанс: <b>{chance}%</b>"
+            f"   🎲 Шанс: <b>{chance}%</b>\n"
+            f"   💎 ~{avg_exp} | 💸 ~{avg_coins}"
         )
 
     text = (
@@ -4799,7 +5278,6 @@ async def adm_stats_rarity(callback: CallbackQuery) -> None:
     except Exception:
         await callback.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
 
-
 # ============ СТАТИСТИКА: ТОПЫ ============
 
 @router.callback_query(F.data == "adm_stats_top")
@@ -4809,15 +5287,13 @@ async def adm_stats_top(callback: CallbackQuery) -> None:
         return
     await callback.answer()
 
-    medals = ["🥇", "🥈", "🥉"]
-
     async def build_top(data: list, suffix: str = "") -> str:
         if not data:
             return "   <i>пусто</i>"
         lines = []
         for i, (uid, value) in enumerate(data, 1):
-            medal = medals[i - 1] if i <= 3 else f"{i}."
-            name = await _get_user_display(uid)
+            medal = medals_list[i - 1] if i <= 3 else f"{i}."
+            name = await _get_user_display_short(uid)
             lines.append(f"   {medal} {escape_html(name)} — <b>{value:,}</b>{suffix}")
         return "\n".join(lines)
 
@@ -4851,6 +5327,61 @@ async def adm_stats_top(callback: CallbackQuery) -> None:
     except Exception:
         await callback.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
 
+# ============ СТАТИСТИКА: ИГРОКИ В МИНУСЕ (концепт 7) ============
+
+@router.callback_query(F.data == "adm_stats_negative")
+async def adm_stats_negative(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+
+    neg_coins = [(uid, v) for uid, v in user_coins.items() if v < 0]
+    neg_exp = [(uid, v) for uid, v in user_exp.items() if v < 0]
+
+    if not neg_coins and not neg_exp:
+        text = (
+            f"💰 <b>ИГРОКИ В МИНУСЕ</b>\n"
+            f"{THICK_LINE}\n"
+            f"✅ Проблем не найдено.\n\n"
+            f"<i>Все балансы корректны.</i>"
+        )
+    else:
+        lines = []
+        if neg_coins:
+            lines.append(f"💸 <b>Отрицательные монеты ({len(neg_coins)}):</b>")
+            for uid, v in neg_coins[:15]:
+                name = await _get_user_display_short(uid)
+                lines.append(f"   • {escape_html(name)} — <b>{v:,}</b>")
+            if len(neg_coins) > 15:
+                lines.append(f"   <i>...и ещё {len(neg_coins) - 15}</i>")
+
+        if neg_exp:
+            lines.append(f"\n💎 <b>Отрицательный опыт ({len(neg_exp)}):</b>")
+            for uid, v in neg_exp[:15]:
+                name = await _get_user_display_short(uid)
+                lines.append(f"   • {escape_html(name)} — <b>{v:,}</b>")
+            if len(neg_exp) > 15:
+                lines.append(f"   <i>...и ещё {len(neg_exp) - 15}</i>")
+
+        text = (
+            f"💰 <b>ИГРОКИ В МИНУСЕ</b>\n"
+            f"{THICK_LINE}\n"
+            + "\n".join(lines) +
+            f"\n{THICK_LINE}\n"
+            f"<i>Это баг — в норме баланс не уходит в минус.</i>"
+        )
+
+    if len(text) > 4000:
+        text = text[:4000] + "\n\n<i>...обрезано</i>"
+
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🔙 К статистике", callback_data="adm_stats_menu")],
+    ])
+    try:
+        await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+    except Exception:
+        await callback.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
 
 # ============ СТАТИСТИКА: ЧАТЫ ============
 
@@ -4876,11 +5407,11 @@ async def adm_stats_chats(callback: CallbackQuery) -> None:
             await callback.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
         return
 
-    # Сортируем чаты по сообщениям
-    chats = []
-    for cid, data in chat_activity.items():
-        chats.append((cid, data))
-    chats.sort(key=lambda x: x[1].get("messages", 0), reverse=True)
+    chats = sorted(
+        chat_activity.items(),
+        key=lambda x: x[1].get("messages", 0),
+        reverse=True
+    )
 
     total_chats = len(chats)
     total_msgs = sum(d.get("messages", 0) for _, d in chats)
@@ -4920,45 +5451,9 @@ async def adm_stats_chats(callback: CallbackQuery) -> None:
         await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
     except Exception:
         await callback.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
-
-
-# ============ СТАТИСТИКА: МЕНЮ ============
-
-@router.callback_query(F.data == "adm_stats_menu")
-async def adm_stats_menu(callback: CallbackQuery) -> None:
-    if not is_admin(callback.from_user.id):
-        await callback.answer()
-        return
-    await callback.answer()
-
-    econ = _get_economy_stats()
-    online = len(get_online_players(15))
-
-    text = (
-        f"📊 <b>СТАТИСТИКА</b>\n"
-        f"{THICK_LINE}\n"
-        f"👥 Игроков: <b>{econ['total_users']:,}</b>\n"
-        f"🟢 Онлайн: <b>{online}</b>\n"
-        f"🃏 Карт в базе: <b>{len(cards_db)}</b>\n"
-        f"💬 Чатов: <b>{len(chat_activity)}</b>\n"
-        f"{THICK_LINE}\n"
-        f"Выберите раздел:"
-    )
-
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📈 Общая статистика", callback_data="adm_stats_general")],
-        [InlineKeyboardButton(text="🎲 Редкости", callback_data="adm_stats_rarity")],
-        [InlineKeyboardButton(text="🏆 Топы игроков", callback_data="adm_stats_top")],
-        [InlineKeyboardButton(text="💬 Активность чатов", callback_data="adm_stats_chats")],
-        [InlineKeyboardButton(text="🔙 Назад", callback_data="adm_back")],
-    ])
-    try:
-        await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
-    except Exception:
-        await callback.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
         
         
-        # ============ ТОП ИГРОКОВ (/top) ============
+# ============ ТОП ИГРОКОВ (/top) ============
 
 @router.message(Command("top"))
 @router.message(F.text.lower().in_({"топ", "рейтинг"}))
@@ -4976,6 +5471,7 @@ async def top_command(message: Message) -> None:
         lines = []
         for i, (uid, value) in enumerate(data, start=1):
             medal = medals[i - 1] if i <= 3 else f"{i}."
+            # Концепт 1: без @, только имя
             name = await _get_user_display_short(uid)
             lines.append(f"{medal} {escape_html(name)} — <b>{value:,}</b>{suffix}")
         return "\n".join(lines)
@@ -4988,6 +5484,7 @@ async def top_command(message: Message) -> None:
 
     header = get_text("top_header")
 
+    # Концепт 2: без топа по картам
     text = (
         f"{header}\n"
         f"{THICK_LINE}\n"
@@ -5001,9 +5498,315 @@ async def top_command(message: Message) -> None:
 
     await message.answer(text, parse_mode=ParseMode.HTML,
                          reply_to_message_id=message.message_id)
-                         
-                         
-                         
+
+# ============ СПИСОК ИГРОКОВ (АДМИН) ============
+
+@router.callback_query(F.data == "adm_players_list")
+async def adm_players_list(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+    await show_players_list(callback.message.chat.id, 0,
+                             message_id=callback.message.message_id)
+
+
+async def show_players_list(chat_id: int, page: int = 0,
+                             message_id: int | None = None) -> None:
+    all_ids = sorted(_all_players_ids())
+    if not all_ids:
+        text = f"👥 <b>СПИСОК ИГРОКОВ</b>\n{THICK_LINE}\n📭 Пока пусто."
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🔙 Назад", callback_data="adm_back")],
+        ])
+        if message_id:
+            try:
+                await bot.edit_message_text(text, chat_id=chat_id, message_id=message_id,
+                                            reply_markup=kb, parse_mode=ParseMode.HTML)
+                return
+            except Exception:
+                pass
+        await bot.send_message(chat_id, text, reply_markup=kb, parse_mode=ParseMode.HTML)
+        return
+
+    total = len(all_ids)
+    total_pages = max(1, (total + PLAYERS_LIST_PER_PAGE - 1) // PLAYERS_LIST_PER_PAGE)
+    page = max(0, min(page, total_pages - 1))
+    start = page * PLAYERS_LIST_PER_PAGE
+    page_ids = all_ids[start:start + PLAYERS_LIST_PER_PAGE]
+
+    buttons = []
+    for uid in page_ids:
+        try:
+            ch = await bot.get_chat(uid)
+            name = ch.first_name or f"ID {uid}"
+            if ch.username:
+                name += f" (@{ch.username})"
+        except Exception:
+            name = f"ID {uid}"
+
+        coins = user_coins.get(uid, 0)
+        exp = user_exp.get(uid, 0)
+        vip_mark = " ⭐" if has_active_vip(uid) else ""
+        ban_mark = " 🚫" if is_blocked(uid) else ""
+
+        buttons.append([InlineKeyboardButton(
+            text=f"{name}{vip_mark}{ban_mark} — 💸{coins:,} 💎{exp:,}",
+            callback_data=f"plr_view:{uid}",
+        )])
+
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton(text="◀️", callback_data=f"pl_list:{page - 1}"))
+    nav.append(InlineKeyboardButton(text=f"{page + 1}/{total_pages}", callback_data="pl_noop"))
+    if page < total_pages - 1:
+        nav.append(InlineKeyboardButton(text="▶️", callback_data=f"pl_list:{page + 1}"))
+    if nav:
+        buttons.append(nav)
+    buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data="adm_back")])
+
+    text = (
+        f"👥 <b>СПИСОК ИГРОКОВ</b>\n"
+        f"{THICK_LINE}\n"
+        f"Всего: <b>{total}</b>\n"
+        f"Страница: <b>{page + 1}/{total_pages}</b>\n"
+        f"{THICK_LINE}\n"
+        f"Нажмите на игрока, чтобы управлять:"
+    )
+    kb = InlineKeyboardMarkup(inline_keyboard=buttons)
+
+    if message_id:
+        try:
+            await bot.edit_message_text(text, chat_id=chat_id, message_id=message_id,
+                                        reply_markup=kb, parse_mode=ParseMode.HTML)
+            return
+        except Exception:
+            pass
+    await bot.send_message(chat_id, text, reply_markup=kb, parse_mode=ParseMode.HTML)
+
+
+@router.callback_query(F.data == "pl_noop")
+async def pl_noop(callback: CallbackQuery) -> None:
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("pl_list:"))
+async def pl_list_nav(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    try:
+        page = int(callback.data.split(":", 1)[1])
+    except Exception:
+        await callback.answer("❌ Ошибка")
+        return
+    await callback.answer()
+    await show_players_list(callback.message.chat.id, page,
+                             message_id=callback.message.message_id)
+
+
+@router.callback_query(F.data.startswith("plr_view:"))
+async def plr_view_from_list(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    try:
+        target_id = int(callback.data.split(":", 1)[1])
+    except Exception:
+        await callback.answer("❌ Ошибка")
+        return
+    await callback.answer()
+    try:
+        await callback.message.delete()
+    except Exception:
+        pass
+    await show_player_menu(callback.message.chat.id, target_id)
+
+# ============ СПИСОК ЧАТОВ (АДМИН) ============
+
+@router.callback_query(F.data == "adm_chats_list")
+async def adm_chats_list(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+    await show_chats_list(callback.message.chat.id, 0,
+                           message_id=callback.message.message_id)
+
+
+async def show_chats_list(chat_id: int, page: int = 0,
+                          message_id: int | None = None) -> None:
+    if not chat_activity:
+        text = (
+            f"💬 <b>СПИСОК ЧАТОВ</b>\n"
+            f"{THICK_LINE}\n"
+            f"📭 Пока пусто.\n\n"
+            f"<i>Чаты появятся, когда бот будет добавлен в группы.</i>"
+        )
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🔙 Назад", callback_data="adm_back")],
+        ])
+        if message_id:
+            try:
+                await bot.edit_message_text(text, chat_id=chat_id, message_id=message_id,
+                                            reply_markup=kb, parse_mode=ParseMode.HTML)
+                return
+            except Exception:
+                pass
+        await bot.send_message(chat_id, text, reply_markup=kb, parse_mode=ParseMode.HTML)
+        return
+
+    chats = sorted(
+        chat_activity.items(),
+        key=lambda x: x[1].get("messages", 0),
+        reverse=True
+    )
+
+    total = len(chats)
+    total_pages = max(1, (total + CHATS_LIST_PER_PAGE - 1) // CHATS_LIST_PER_PAGE)
+    page = max(0, min(page, total_pages - 1))
+    start = page * CHATS_LIST_PER_PAGE
+    page_items = chats[start:start + CHATS_LIST_PER_PAGE]
+
+    buttons = []
+    for cid, data in page_items:
+        title = data.get("title", f"Чат {cid}")
+        msgs = data.get("messages", 0)
+        users_count = len(data.get("users", []))
+        buttons.append([InlineKeyboardButton(
+            text=f"{title[:30]} — 📨{msgs:,} 👥{users_count}",
+            callback_data=f"ch_view:{cid}",
+        )])
+
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton(text="◀️", callback_data=f"ch_list:{page - 1}"))
+    nav.append(InlineKeyboardButton(text=f"{page + 1}/{total_pages}", callback_data="ch_noop"))
+    if page < total_pages - 1:
+        nav.append(InlineKeyboardButton(text="▶️", callback_data=f"ch_list:{page + 1}"))
+    if nav:
+        buttons.append(nav)
+    buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data="adm_back")])
+
+    text = (
+        f"💬 <b>СПИСОК ЧАТОВ</b>\n"
+        f"{THICK_LINE}\n"
+        f"Всего: <b>{total}</b>\n"
+        f"Страница: <b>{page + 1}/{total_pages}</b>\n"
+        f"{THICK_LINE}\n"
+        f"Нажмите на чат для подробностей:"
+    )
+    kb = InlineKeyboardMarkup(inline_keyboard=buttons)
+
+    if message_id:
+        try:
+            await bot.edit_message_text(text, chat_id=chat_id, message_id=message_id,
+                                        reply_markup=kb, parse_mode=ParseMode.HTML)
+            return
+        except Exception:
+            pass
+    await bot.send_message(chat_id, text, reply_markup=kb, parse_mode=ParseMode.HTML)
+
+
+@router.callback_query(F.data == "ch_noop")
+async def ch_noop(callback: CallbackQuery) -> None:
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("ch_list:"))
+async def ch_list_nav(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    try:
+        page = int(callback.data.split(":", 1)[1])
+    except Exception:
+        await callback.answer("❌ Ошибка")
+        return
+    await callback.answer()
+    await show_chats_list(callback.message.chat.id, page,
+                           message_id=callback.message.message_id)
+
+
+@router.callback_query(F.data.startswith("ch_view:"))
+async def ch_view_detail(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    try:
+        cid = callback.data.split(":", 1)[1]
+    except Exception:
+        await callback.answer("❌ Ошибка")
+        return
+
+    if cid not in chat_activity:
+        await callback.answer("❌ Чат не найден", show_alert=True)
+        return
+
+    data = chat_activity[cid]
+    title = data.get("title", f"Чат {cid}")
+    ctype = data.get("type", "?")
+    msgs = data.get("messages", 0)
+    users = data.get("users", [])
+    hourly = data.get("hourly", {})
+
+    hourly_sorted = sorted(
+        [(int(h), c) for h, c in hourly.items()],
+        key=lambda x: x[1], reverse=True
+    )[:5]
+    hourly_lines = [f"  • {h:02d}:00 — {c:,} сообщ." for h, c in hourly_sorted]
+    hourly_text = "\n".join(hourly_lines) if hourly_lines else "  —"
+
+    active_users_lines = []
+    for uid_str in users[-10:]:
+        try:
+            uid = int(uid_str)
+            ch = await bot.get_chat(uid)
+            name = ch.first_name or f"ID {uid}"
+            if ch.username:
+                name += f" (@{ch.username})"
+        except Exception:
+            name = f"ID {uid_str}"
+        active_users_lines.append(f"  • {escape_html(name)}")
+    active_users_text = "\n".join(active_users_lines) if active_users_lines else "  —"
+
+    try:
+        members_count = await bot.get_chat_member_count(int(cid))
+    except Exception:
+        members_count = "—"
+
+    type_emoji = {"group": "👥", "supergroup": "👥", "channel": "📢"}.get(ctype, "💬")
+
+    text = (
+        f"{type_emoji} <b>{escape_html(title[:60])}</b>\n"
+        f"{THICK_LINE}\n"
+        f"🆔 ID: <code>{cid}</code>\n"
+        f"🏷 Тип: <b>{ctype}</b>\n"
+        f"👥 Участников: <b>{members_count}</b>\n"
+        f"📨 Сообщений учтено: <b>{msgs:,}</b>\n"
+        f"👤 Уникальных активных: <b>{len(users)}</b>\n"
+        f"{THICK_LINE}\n"
+        f"⏰ <b>Топ часов активности:</b>\n"
+        f"{hourly_text}\n"
+        f"{THICK_LINE}\n"
+        f"🔥 <b>Последние активные:</b>\n"
+        f"{active_users_text}\n"
+        f"{THICK_LINE}"
+    )
+
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🔙 К списку чатов", callback_data="adm_chats_list")],
+    ])
+    await callback.answer()
+    try:
+        await bot.edit_message_text(text, chat_id=callback.message.chat.id,
+                                    message_id=callback.message.message_id,
+                                    reply_markup=kb, parse_mode=ParseMode.HTML)
+    except Exception:
+        await bot.send_message(callback.message.chat.id, text,
+                               reply_markup=kb, parse_mode=ParseMode.HTML)
+                               
+                               
 # ============ АДМИН-ПАНЕЛЬ: ГЛАВНОЕ МЕНЮ ============
 
 @router.message(Command("admin"))
@@ -5014,14 +5817,21 @@ async def admin_command(message: Message) -> None:
 
 
 async def show_admin_menu(message: Message) -> None:
+    open_reports = len([r for r in reports if r.get("status") == "open"])
+    reports_badge = f" ({open_reports})" if open_reports > 0 else ""
+
     text = "🛠️ <b>АДМИН-ПАНЕЛЬ</b>"
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🃏 Карты", callback_data="adm_cards_menu")],
-        [InlineKeyboardButton(text="👤 Игроки", callback_data="adm_players_menu")],
+        [InlineKeyboardButton(text="👤 Поиск игрока", callback_data="adm_players_menu")],
+        [InlineKeyboardButton(text="📋 Список игроков", callback_data="adm_players_list")],
         [InlineKeyboardButton(text="📊 Статистика", callback_data="adm_stats_menu")],
+        [InlineKeyboardButton(text="💬 Список чатов", callback_data="adm_chats_list")],
         [InlineKeyboardButton(text="⭐ VIP", callback_data="adm_vip_menu")],
         [InlineKeyboardButton(text="🎁 Промокоды", callback_data="adm_promo_menu")],
         [InlineKeyboardButton(text="🎉 Движуха", callback_data="adm_movement")],
+        [InlineKeyboardButton(text="🎊 Ивенты", callback_data="adm_events_menu")],
+        [InlineKeyboardButton(text=f"🚫 Модерация{reports_badge}", callback_data="adm_moder_menu")],
         [InlineKeyboardButton(text="⚙️ Механики", callback_data="adm_features")],
         [InlineKeyboardButton(text="📋 Белый список", callback_data="adm_wl_menu")],
         [InlineKeyboardButton(text="🔧 Тех. режим", callback_data="adm_tech_menu")],
@@ -5055,7 +5865,6 @@ async def adm_close(callback: CallbackQuery) -> None:
     except Exception:
         pass
 
-
 # ============ ДВИЖУХА ============
 
 @router.callback_query(F.data == "adm_movement")
@@ -5064,6 +5873,10 @@ async def adm_movement(callback: CallbackQuery, state: FSMContext) -> None:
         await callback.answer()
         return
     await callback.answer()
+
+    if not is_feature_enabled("movement"):
+        await callback.message.answer("❌ Механика «Движуха» выключена.")
+        return
 
     await state.set_state(SettingsEdit.waiting_value)
     await state.update_data(setting_key="movement")
@@ -5094,7 +5907,487 @@ async def adm_movement(callback: CallbackQuery, state: FSMContext) -> None:
 
     await callback.message.answer(text, parse_mode=ParseMode.HTML)
 
+# ============ МОДЕРАЦИЯ: ГЛАВНОЕ МЕНЮ ============
 
+@router.callback_query(F.data == "adm_moder_menu")
+async def adm_moder_menu(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+
+    open_reports = len([r for r in reports if r.get("status") == "open"])
+
+    text = (
+        f"🚫 <b>МОДЕРАЦИЯ</b>\n"
+        f"{THICK_LINE}\n"
+        f"🚫 Заблокировано: <b>{len(blocked_users)}</b>\n"
+        f"⚠️ Жалоб открытых: <b>{open_reports}</b>\n"
+        f"📜 Записей в истории блокировок: <b>{len(block_history)}</b>\n"
+        f"{THICK_LINE}\n"
+        f"Выберите действие:"
+    )
+
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🚫 Заблокировать", callback_data="mod_block")],
+        [InlineKeyboardButton(text="✅ Разблокировать", callback_data="mod_unblock")],
+        [InlineKeyboardButton(text="📋 Список заблокированных", callback_data="mod_blocked_list")],
+        [InlineKeyboardButton(text=f"⚠️ Жалобы ({open_reports})", callback_data="mod_reports")],
+        [InlineKeyboardButton(text="📜 История блокировок", callback_data="mod_history")],
+        [InlineKeyboardButton(text="🔙 Назад", callback_data="adm_back")],
+    ])
+    try:
+        await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+    except Exception:
+        await callback.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+
+# ============ БЛОКИРОВКА ============
+
+@router.callback_query(F.data == "mod_block")
+async def mod_block_start(callback: CallbackQuery, state: FSMContext) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+
+    await state.set_state(PlayerManage.waiting_find)
+    await state.update_data(mod_action="block")
+    await callback.message.answer(
+        f"🚫 <b>Блокировка игрока</b>\n{THICK_LINE}\n"
+        f"Введите <b>ID</b> или <b>@username</b>:\n\n<i>Отмена: /cancel</i>",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.callback_query(F.data == "mod_unblock")
+async def mod_unblock_start(callback: CallbackQuery, state: FSMContext) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+
+    if not blocked_users:
+        await callback.answer("📭 Список пуст", show_alert=True)
+        return
+
+    buttons = []
+    for uid in list(blocked_users.keys())[:20]:
+        try:
+            ch = await bot.get_chat(uid)
+            name = ch.first_name or f"ID {uid}"
+        except Exception:
+            name = f"ID {uid}"
+        reason = get_block_reason(uid)
+        buttons.append([InlineKeyboardButton(
+            text=f"✅ {name} — {reason[:20]}",
+            callback_data=f"mod_unblock_do:{uid}",
+        )])
+    buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data="adm_moder_menu")])
+
+    await callback.message.answer(
+        f"✅ <b>Разблокировать</b>\n{THICK_LINE}\nНажмите на игрока:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.callback_query(F.data.startswith("mod_unblock_do:"))
+async def mod_unblock_do(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    try:
+        uid = int(callback.data.split(":", 1)[1])
+    except Exception:
+        await callback.answer("❌ Ошибка")
+        return
+
+    if uid not in blocked_users:
+        await callback.answer("❌ Не заблокирован", show_alert=True)
+        return
+
+    del blocked_users[uid]
+    save_blocked_users()
+    log_block_action(uid, callback.from_user.id, "unblock")
+    log_action(callback.from_user.id, "Разблокировал (админ)", str(uid))
+
+    await callback.answer(f"✅ ID {uid} разблокирован", show_alert=True)
+    await adm_moder_menu(callback)
+
+
+# ============ ЗАБЛОКИРОВАННЫЕ ============
+
+@router.callback_query(F.data == "mod_blocked_list")
+async def mod_blocked_list(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+
+    if not blocked_users:
+        await callback.answer("📭 Список пуст", show_alert=True)
+        return
+
+    lines = []
+    for uid, data in list(blocked_users.items())[:30]:
+        try:
+            ch = await bot.get_chat(uid)
+            name = ch.first_name or f"ID {uid}"
+        except Exception:
+            name = f"ID {uid}"
+        reason = data.get("reason") or "без причины"
+        until = data.get("until")
+        until_text = ""
+        if until:
+            try:
+                until_text = f" | до {parse_dt(until).strftime('%d.%m %H:%M')}"
+            except Exception:
+                pass
+        lines.append(f"• <b>{escape_html(name)}</b> — {escape_html(reason)}{until_text}")
+
+    text = (
+        f"📋 <b>ЗАБЛОКИРОВАННЫЕ</b>\n"
+        f"{THICK_LINE}\n"
+        + "\n".join(lines) +
+        f"\n{THICK_LINE}\nВсего: <b>{len(blocked_users)}</b>"
+    )
+    if len(text) > 4000:
+        text = text[:4000] + "\n\n<i>...обрезано</i>"
+
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🔙 Назад", callback_data="adm_moder_menu")],
+    ])
+    await callback.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+
+# ============ ЖАЛОБЫ ============
+
+@router.callback_query(F.data == "mod_reports")
+async def mod_reports(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+
+    open_list = [r for r in reports if r.get("status") == "open"]
+    if not open_list:
+        await callback.answer("📭 Открытых жалоб нет", show_alert=True)
+        return
+
+    buttons = []
+    for r in open_list[:10]:
+        rid = r.get("id")
+        from_uid = r.get("from")
+        target = r.get("target")
+        try:
+            ch = await bot.get_chat(target)
+            target_name = ch.first_name or f"ID {target}"
+        except Exception:
+            target_name = f"ID {target}"
+        buttons.append([InlineKeyboardButton(
+            text=f"#{rid} → {target_name}: {r.get('reason', '')[:20]}",
+            callback_data=f"report_view:{rid}",
+        )])
+    buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data="adm_moder_menu")])
+
+    await callback.message.answer(
+        f"⚠️ <b>ЖАЛОБЫ</b>\n{THICK_LINE}\n"
+        f"Открытых: <b>{len(open_list)}</b>\nВыберите:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.callback_query(F.data.startswith("report_view:"))
+async def report_view(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    try:
+        rid = int(callback.data.split(":", 1)[1])
+    except Exception:
+        await callback.answer("❌ Ошибка")
+        return
+
+    report = next((r for r in reports if r.get("id") == rid), None)
+    if not report:
+        await callback.answer("❌ Жалоба не найдена", show_alert=True)
+        return
+
+    target = report.get("target")
+    try:
+        ch = await bot.get_chat(target)
+        target_name = ch.first_name or f"ID {target}"
+        if ch.username:
+            target_name += f" (@{ch.username})"
+    except Exception:
+        target_name = f"ID {target}"
+
+    from_uid = report.get("from")
+    try:
+        ch2 = await bot.get_chat(from_uid)
+        from_name = ch2.first_name or f"ID {from_uid}"
+    except Exception:
+        from_name = f"ID {from_uid}"
+
+    text = (
+        f"⚠️ <b>Жалоба #{rid}</b>\n"
+        f"{THICK_LINE}\n"
+        f"👤 От: {escape_html(from_name)} (<code>{from_uid}</code>)\n"
+        f"🎯 На: {escape_html(target_name)} (<code>{target}</code>)\n"
+        f"{THICK_LINE}\n"
+        f"📝 <b>Причина:</b>\n"
+        f"<blockquote>{escape_html(report.get('reason', '—'))}</blockquote>\n"
+        f"{THICK_LINE}"
+    )
+
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🚫 Забанить нарушителя", callback_data=f"report_ban:{rid}")],
+        [InlineKeyboardButton(text="❌ Отклонить жалобу", callback_data=f"report_reject:{rid}")],
+        [InlineKeyboardButton(text="🔙 Назад", callback_data="mod_reports")],
+    ])
+    await callback.answer()
+    try:
+        await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+    except Exception:
+        await callback.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+
+
+@router.callback_query(F.data.startswith("report_ban:"))
+async def report_ban(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    try:
+        rid = int(callback.data.split(":", 1)[1])
+    except Exception:
+        await callback.answer("❌ Ошибка")
+        return
+
+    report = next((r for r in reports if r.get("id") == rid), None)
+    if not report:
+        await callback.answer("❌ Жалоба не найдена", show_alert=True)
+        return
+
+    target = report.get("target")
+    reason = f"Жалоба #{rid}: {report.get('reason', '')[:50]}"
+
+    blocked_users[target] = {
+        "reason": reason,
+        "until": None,
+        "by": callback.from_user.id,
+        "time": now_msk().isoformat(),
+    }
+    save_blocked_users()
+    log_block_action(target, callback.from_user.id, "block", reason)
+    log_action(callback.from_user.id, "Забанил по жалобе", f"{target}: {reason}")
+
+    report["status"] = "closed"
+    report["action"] = "banned"
+    save_reports()
+
+    await callback.answer(f"✅ Игрок {target} забанен", show_alert=True)
+
+    try:
+        await bot.send_message(
+            target,
+            f"🚫 <b>Вы заблокированы</b>\n\n"
+            f"<blockquote>Причина: {escape_html(reason)}</blockquote>",
+            parse_mode=ParseMode.HTML,
+        )
+    except Exception:
+        pass
+
+    await adm_moder_menu(callback)
+
+
+@router.callback_query(F.data.startswith("report_reject:"))
+async def report_reject(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    try:
+        rid = int(callback.data.split(":", 1)[1])
+    except Exception:
+        await callback.answer("❌ Ошибка")
+        return
+
+    report = next((r for r in reports if r.get("id") == rid), None)
+    if not report:
+        await callback.answer("❌ Жалоба не найдена", show_alert=True)
+        return
+
+    report["status"] = "closed"
+    report["action"] = "rejected"
+    save_reports()
+
+    await callback.answer("❌ Жалоба отклонена", show_alert=True)
+    await adm_moder_menu(callback)
+
+# ============ ИСТОРИЯ БЛОКИРОВОК ============
+
+@router.callback_query(F.data == "mod_history")
+async def mod_history(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+
+    if not block_history:
+        await callback.answer("📭 История пуста", show_alert=True)
+        return
+
+    lines = []
+    for entry in block_history[-30:]:
+        t = entry.get("time", "")[:16].replace("T", " ")
+        uid = entry.get("uid")
+        action = entry.get("action", "?")
+        reason = entry.get("reason", "")
+        emoji = "🚫" if action == "block" else "✅"
+        try:
+            ch = await bot.get_chat(uid)
+            name = ch.first_name or f"ID {uid}"
+        except Exception:
+            name = f"ID {uid}"
+        reason_text = f" — {escape_html(reason[:30])}" if reason else ""
+        lines.append(f"{emoji} <b>{t}</b> | {escape_html(name)} ({uid}){reason_text}")
+
+    text = (
+        f"📜 <b>ИСТОРИЯ БЛОКИРОВОК</b>\n"
+        f"{THICK_LINE}\n"
+        + "\n".join(lines) +
+        f"\n{THICK_LINE}\nВсего: <b>{len(block_history)}</b>"
+    )
+    if len(text) > 4000:
+        text = text[:4000] + "\n\n<i>...обрезано</i>"
+
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🔙 Назад", callback_data="adm_moder_menu")],
+    ])
+    await callback.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+
+# ============ ЖАЛОБА ОТ ИГРОКА (/report) ============
+
+@router.message(Command("report"))
+async def report_command(message: Message, state: FSMContext) -> None:
+    if not is_feature_enabled("reports", message.from_user.id):
+        return
+    if not is_whitelisted(message.from_user.id):
+        return
+
+    await state.set_state(ReportFlow.waiting_target)
+    await message.answer(
+        f"⚠️ <b>ПОЖАЛОВАТЬСЯ</b>\n"
+        f"{THICK_LINE}\n"
+        f"Ответьте на сообщение нарушителя или отправьте его <b>@username</b>:\n\n"
+        f"<i>Отмена: /cancel</i>",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.message(ReportFlow.waiting_target)
+async def report_target_input(message: Message, state: FSMContext) -> None:
+    if not is_whitelisted(message.from_user.id):
+        await state.clear()
+        return
+    if message.text and message.text.strip().lower() == "/cancel":
+        await state.clear()
+        await message.reply("❌ Отменено.")
+        return
+
+    target_id = None
+    if message.reply_to_message and message.reply_to_message.from_user:
+        target_id = message.reply_to_message.from_user.id
+    elif message.text and message.text.strip().startswith("@"):
+        target_id = await _find_user_by_username(message.text.strip())
+
+    if not target_id:
+        await message.reply("❌ Не удалось определить игрока. Попробуйте снова (или /cancel):")
+        return
+
+    if target_id == message.from_user.id:
+        await message.reply("❌ Нельзя пожаловаться на себя.")
+        await state.clear()
+        return
+
+    try:
+        me = await bot.get_me()
+        if me.id == target_id:
+            await message.reply("❌ На бота жаловаться нельзя.")
+            await state.clear()
+            return
+    except Exception:
+        pass
+
+    await state.update_data(report_target=target_id)
+    await state.set_state(ReportFlow.waiting_reason)
+    await message.reply(
+        f"⚠️ <b>Причина жалобы</b>\n{THICK_LINE}\n"
+        f"Опишите нарушение (до 200 символов):\n\n<i>/cancel</i>",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.message(ReportFlow.waiting_reason)
+async def report_reason_input(message: Message, state: FSMContext) -> None:
+    global _report_counter
+
+    if not is_whitelisted(message.from_user.id):
+        await state.clear()
+        return
+    if message.text and message.text.strip().lower() == "/cancel":
+        await state.clear()
+        await message.reply("❌ Отменено.")
+        return
+
+    if not message.text or len(message.text.strip()) < 5:
+        await message.reply("❌ Опишите причину подробнее (минимум 5 символов).")
+        return
+
+    data = await state.get_data()
+    target_id = data.get("report_target")
+    await state.clear()
+
+    if not target_id:
+        await message.reply("❌ Сессия истекла.")
+        return
+
+    reason = message.text.strip()[:200]
+    _report_counter += 1
+
+    reports.append({
+        "id": _report_counter,
+        "from": message.from_user.id,
+        "target": target_id,
+        "reason": reason,
+        "time": now_msk().isoformat(),
+        "status": "open",
+        "action": None,
+    })
+    save_reports()
+    log_action(message.from_user.id, "Отправил жалобу", f"#{_report_counter} → {target_id}")
+
+    await message.reply(
+        f"✅ <b>Жалоба #{_report_counter} отправлена</b>\n"
+        f"{THICK_LINE}\n"
+        f"Админы её рассмотрят.",
+        parse_mode=ParseMode.HTML,
+    )
+
+    # Уведомляем всех админов
+    for admin_id in [CREATOR_ID] + list(admins):
+        try:
+            await bot.send_message(
+                admin_id,
+                f"⚠️ <b>Новая жалоба #{_report_counter}</b>\n"
+                f"От: <code>{message.from_user.id}</code>\n"
+                f"На: <code>{target_id}</code>\n"
+                f"Причина: {escape_html(reason)}",
+                parse_mode=ParseMode.HTML,
+            )
+        except Exception:
+            pass
+            
+            
 # ============ КАРТЫ: МЕНЮ ============
 
 @router.callback_query(F.data == "adm_cards_menu")
@@ -5115,7 +6408,6 @@ async def adm_cards_menu(callback: CallbackQuery) -> None:
         [InlineKeyboardButton(text="🔙 Назад", callback_data="adm_back")],
     ])
     await callback.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
-
 
 # ============ ДОБАВЛЕНИЕ КАРТЫ ============
 
@@ -5204,7 +6496,8 @@ async def adm_add_card_rarity(callback: CallbackQuery, state: FSMContext) -> Non
         f"🃏 <b>{escape_html(data.get('card_name', '—'))}</b>\n"
         f"🎨 Редкость: <b>{emoji} {rarity}</b>\n"
         f"{THICK_LINE}\n"
-        f"Шаг 3/3: отправьте <b>фото</b> или «-» (без фото).\n\n"
+        f"Шаг 3/3: отправьте <b>фото</b>, <b>GIF</b> или <b>видео</b>.\n"
+        f"<i>Или «-» — без медиа.</i>\n\n"
         f"<i>Отмена: /cancel</i>",
         parse_mode=ParseMode.HTML,
     )
@@ -5220,30 +6513,51 @@ async def adm_add_card_photo(message: Message, state: FSMContext) -> None:
         await message.reply("❌ Отменено.")
         return
 
-    photo = ""
+    media_type = "photo"
+    media = ""
+
     if message.photo:
-        photo = message.photo[-1].file_id
+        media_type = "photo"
+        media = message.photo[-1].file_id
+    elif message.animation:
+        media_type = "animation"
+        media = message.animation.file_id
+    elif message.video:
+        media_type = "video"
+        media = message.video.file_id
     elif message.text and message.text.strip() == "-":
-        photo = ""
+        media_type = "photo"
+        media = ""
     else:
-        await message.reply("❌ Отправьте <b>фото</b> или «-».\nИли /cancel.",
-                             parse_mode=ParseMode.HTML)
+        await message.reply(
+            "❌ Отправьте <b>фото</b>, <b>GIF</b> или <b>видео</b>, или «-» (без медиа).\n"
+            "Или /cancel.",
+            parse_mode=ParseMode.HTML,
+        )
         return
 
     data = await state.get_data()
     name = data.get("card_name")
     rarity = data.get("card_rarity", "Обычная")
 
-    cards_db[name] = {"rarity": rarity, "photo": photo}
+    cards_db[name] = {
+        "rarity": rarity,
+        "photo": media if media_type == "photo" else "",
+        "media_type": media_type,
+        "media": media if media_type != "photo" else "",
+        "hidden": False,
+        "available_until": None,
+    }
     save_cards_db()
     await state.clear()
 
     emoji = (get_rarity(rarity) or {}).get("emoji", "❔")
+    media_label = {"photo": "🖼 Фото", "animation": "🎞 GIF", "video": "🎬 Видео"}.get(media_type, "—")
     await message.reply(
         f"✅ <b>Карта добавлена!</b>\n{THICK_LINE}\n"
         f"🃏 <b>{escape_html(name)}</b>\n"
         f"🎨 <b>{emoji} {rarity}</b>\n"
-        f"🖼 Фото: <b>{'✅ Есть' if photo else '❌ Нет'}</b>",
+        f"{media_label}: <b>{'✅ Есть' if media else '❌ Нет'}</b>",
         parse_mode=ParseMode.HTML,
     )
 
@@ -5257,8 +6571,7 @@ async def adm_add_card_cancel(callback: CallbackQuery, state: FSMContext) -> Non
     except Exception:
         pass
 
-
-# ============ СПИСОК КАРТ (ПАГИНИРОВАННЫЙ) ============
+# ============ СПИСОК КАРТ ============
 
 @router.callback_query(F.data == "adm_list_cards")
 async def adm_list_cards(callback: CallbackQuery) -> None:
@@ -5303,10 +6616,14 @@ async def show_admin_cards_list(chat_id: int, page: int = 0,
         rarity = get_card_rarity(card_name)
         info = get_rarity(rarity) or {}
         emoji = info.get("emoji", "❔")
-        photo_mark = "🖼" if get_card_photo(card_name) else "·"
+        icon = get_card_media_icon(card_name)
+        data = cards_db.get(card_name, {})
+        # Метки: скрыта / с таймером
+        hidden_mark = "👁‍🗨" if data.get("hidden") else ""
+        timer_mark = "⏳" if data.get("available_until") else ""
         global_idx = start + idx_in_page
         buttons.append([InlineKeyboardButton(
-            text=f"{photo_mark} {emoji} {card_name} [{rarity}]",
+            text=f"{icon} {emoji} {card_name} [{rarity}] {hidden_mark}{timer_mark}",
             callback_data=f"adm_card_view:{page}:{global_idx}",
         )])
 
@@ -5322,7 +6639,8 @@ async def show_admin_cards_list(chat_id: int, page: int = 0,
     text = (
         f"📋 <b>СПИСОК КАРТ ({total_items})</b>\n"
         f"{THICK_LINE}\n"
-        f"<i>🖼 — с фото, · — без фото</i>\n"
+        f"<i>🖼 — фото, 🎞 — GIF, 🎬 — видео\n"
+        f"👁‍🗨 — скрыта, ⏳ — с таймером</i>\n"
         f"Нажмите на карту для просмотра:"
     )
     markup = InlineKeyboardMarkup(inline_keyboard=buttons)
@@ -5395,8 +6713,9 @@ async def adm_card_view(callback: CallbackQuery) -> None:
     rarity = get_card_rarity(card_name)
     info = get_rarity(rarity) or {}
     emoji = info.get("emoji", "❔")
-    photo = get_card_photo(card_name)
     price = get_sell_price(rarity)
+    media_type, media = get_card_media(card_name)
+    data = cards_db.get(card_name, {})
 
     total_owned = 0
     owners_count = 0
@@ -5406,12 +6725,24 @@ async def adm_card_view(callback: CallbackQuery) -> None:
             total_owned += cnt
             owners_count += 1
 
+    hidden_text = "👁‍🗨 Скрыта" if data.get("hidden") else "👁 Видима"
+    timer_text = "—"
+    if data.get("available_until"):
+        try:
+            timer_text = parse_dt(data["available_until"]).strftime("%d.%m.%Y %H:%M")
+        except Exception:
+            timer_text = data["available_until"]
+
+    media_label = {"photo": "🖼 Фото", "animation": "🎞 GIF", "video": "🎬 Видео"}.get(media_type, "—")
+
     caption = (
         f"🃏 <b>{escape_html(card_name)}</b>\n"
         f"{THICK_LINE}\n"
         f"🎨 Редкость: <b>{emoji} {rarity}</b>\n"
-        f"🖼 Фото: <b>{'✅ Есть' if photo else '❌ Нет'}</b>\n"
-        f"💸 Цена продажи: <b>{price}</b> монет\n"
+        f"🖼 Медиа: <b>{media_label}</b> {'✅' if media else '❌'}\n"
+        f"💰 Цена продажи: <b>{price}</b> монет\n"
+        f"👁 Статус: <b>{hidden_text}</b>\n"
+        f"⏳ Доступна до: <b>{timer_text}</b>\n"
         f"{THICK_LINE}\n"
         f"👥 У игроков: <b>{total_owned}</b> шт. у <b>{owners_count}</b> игроков"
     )
@@ -5427,27 +6758,50 @@ async def adm_card_view(callback: CallbackQuery) -> None:
         )],
     ])
 
-    if photo:
+    # Редактируем сообщение (или отправляем новое)
+    if media:
         try:
-            await bot.edit_message_media(
-                chat_id=callback.message.chat.id,
-                message_id=callback.message.message_id,
-                media=InputMediaPhoto(media=photo, caption=caption, parse_mode=ParseMode.HTML),
-                reply_markup=markup,
-            )
-            return
+            if media_type == "photo":
+                await bot.edit_message_media(
+                    chat_id=callback.message.chat.id,
+                    message_id=callback.message.message_id,
+                    media=InputMediaPhoto(media=media, caption=caption, parse_mode=ParseMode.HTML),
+                    reply_markup=markup,
+                )
+                return
+            else:
+                # GIF/видео — delete + send
+                try:
+                    await bot.delete_message(callback.message.chat.id, callback.message.message_id)
+                except Exception:
+                    pass
+                if media_type == "animation":
+                    await bot.send_animation(callback.message.chat.id, media, caption=caption,
+                                             reply_markup=markup, parse_mode=ParseMode.HTML)
+                else:
+                    await bot.send_video(callback.message.chat.id, media, caption=caption,
+                                         reply_markup=markup, parse_mode=ParseMode.HTML)
+                return
         except Exception:
             try:
                 await bot.delete_message(callback.message.chat.id, callback.message.message_id)
             except Exception:
                 pass
             try:
-                await bot.send_photo(callback.message.chat.id, photo, caption=caption,
-                                     reply_markup=markup, parse_mode=ParseMode.HTML)
+                if media_type == "animation":
+                    await bot.send_animation(callback.message.chat.id, media, caption=caption,
+                                             reply_markup=markup, parse_mode=ParseMode.HTML)
+                elif media_type == "video":
+                    await bot.send_video(callback.message.chat.id, media, caption=caption,
+                                         reply_markup=markup, parse_mode=ParseMode.HTML)
+                else:
+                    await bot.send_photo(callback.message.chat.id, media, caption=caption,
+                                         reply_markup=markup, parse_mode=ParseMode.HTML)
                 return
             except Exception:
                 pass
 
+    # Без медиа — текст
     try:
         await bot.edit_message_text(caption, chat_id=callback.message.chat.id,
                                     message_id=callback.message.message_id,
@@ -5480,8 +6834,7 @@ async def adm_cards_back(callback: CallbackQuery) -> None:
         pass
     await show_admin_cards_list(callback.message.chat.id, page)
 
-
-# ============ РЕДАКТОР КАРТ: СЕТКА ============
+# ============ РЕДАКТОР КАРТ ============
 
 @router.callback_query(F.data == "adm_edit_cards")
 async def adm_edit_cards_start(callback: CallbackQuery) -> None:
@@ -5500,7 +6853,11 @@ async def adm_edit_cards_start(callback: CallbackQuery) -> None:
     for name in names:
         rarity = get_card_rarity(name)
         emoji = (get_rarity(rarity) or {}).get("emoji", "❔")
-        row.append(InlineKeyboardButton(text=f"{emoji} {name}", callback_data=f"adm_ecard:0:{name}"))
+        icon = get_card_media_icon(name)
+        row.append(InlineKeyboardButton(
+            text=f"{icon} {emoji} {name}",
+            callback_data=f"adm_ecard:0:{name}"
+        ))
         if len(row) == 2:
             buttons.append(row)
             row = []
@@ -5540,24 +6897,62 @@ async def adm_ecard_view(callback: CallbackQuery) -> None:
     rarity = get_card_rarity(name)
     info = get_rarity(rarity) or {}
     emoji = info.get("emoji", "❔")
-    photo = get_card_photo(name)
+    media_type, media = get_card_media(name)
+    data = cards_db.get(name, {})
+
+    hidden_text = "👁‍🗨 Скрыта" if data.get("hidden") else "👁 Видима"
+    timer_text = "—"
+    if data.get("available_until"):
+        try:
+            timer_text = parse_dt(data["available_until"]).strftime("%d.%m.%Y %H:%M")
+        except Exception:
+            timer_text = data["available_until"]
+
+    media_label = {"photo": "🖼 Фото", "animation": "🎞 GIF", "video": "🎬 Видео"}.get(media_type, "—")
 
     text = (
         f"✏️ <b>РЕДАКТОР КАРТЫ</b>\n{THICK_LINE}\n"
         f"🃏 Название: <b>{escape_html(name)}</b>\n"
         f"🎨 Редкость: <b>{emoji} {rarity}</b>\n"
-        f"🖼 Фото: <b>{'✅ Есть' if photo else '❌ Нет'}</b>\n"
+        f"🖼 Медиа: <b>{media_label}</b> {'✅' if media else '❌'}\n"
+        f"👁 Статус: <b>{hidden_text}</b>\n"
+        f"⏳ Доступна до: <b>{timer_text}</b>\n"
         f"{THICK_LINE}\nЧто изменить?"
     )
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📝 Название", callback_data=f"adm_ecard_f:{name}:name")],
         [InlineKeyboardButton(text="🎨 Редкость", callback_data=f"adm_ecard_f:{name}:rarity")],
-        [InlineKeyboardButton(text="🖼 Фото", callback_data=f"adm_ecard_f:{name}:photo")],
+        [InlineKeyboardButton(text="🖼 Медиа (фото/GIF/видео)", callback_data=f"adm_ecard_f:{name}:media")],
+        [InlineKeyboardButton(
+            text=f"{'👁 Показать' if data.get('hidden') else '👁‍🗨 Скрыть'}",
+            callback_data=f"adm_ecard_hidden:{name}"
+        )],
+        [InlineKeyboardButton(text="⏳ Таймер доступности", callback_data=f"adm_ecard_f:{name}:timer")],
         [InlineKeyboardButton(text="🗑 Удалить карту", callback_data=f"adm_ecard_del:{page}:{name}")],
         [InlineKeyboardButton(text="🔙 К списку карт", callback_data=f"adm_cards_back:{page}")],
     ])
     await callback.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
 
+# ============ СКРЫТЬ / ПОКАЗАТЬ ============
+
+@router.callback_query(F.data.startswith("adm_ecard_hidden:"))
+async def adm_ecard_hidden_toggle(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+
+    name = callback.data.split(":", 1)[1]
+    if name not in cards_db:
+        await callback.answer("❌ Не найдена", show_alert=True)
+        return
+
+    cards_db[name]["hidden"] = not cards_db[name].get("hidden", False)
+    save_cards_db()
+    status = "скрыта" if cards_db[name]["hidden"] else "показана"
+    await callback.answer(f"✅ Карта {status}", show_alert=True)
+
+    # Перерисовываем
+    await adm_ecard_view(callback)
 
 # ============ УДАЛЕНИЕ КАРТЫ У ВСЕХ ============
 
@@ -5611,6 +7006,9 @@ async def adm_ecard_delete(callback: CallbackQuery) -> None:
             promo["cards"] = [c for c in cards_list if c != name]
     save_promos()
 
+    log_action(callback.from_user.id, "Удалил карту (админ)",
+               f"{name} у {affected_users} игроков ({removed_total} шт.)")
+
     await callback.answer(
         f"✅ «{name}» удалена\n"
         f"Убрано у {affected_users} игроков ({removed_total} шт.)",
@@ -5623,6 +7021,7 @@ async def adm_ecard_delete(callback: CallbackQuery) -> None:
         pass
     await show_admin_cards_list(callback.message.chat.id, page)
 
+# ============ РЕДАКТОР ПОЛЕЙ ============
 
 @router.callback_query(F.data.startswith("adm_ecard_f:"))
 async def adm_ecard_field(callback: CallbackQuery, state: FSMContext) -> None:
@@ -5647,8 +7046,14 @@ async def adm_ecard_field(callback: CallbackQuery, state: FSMContext) -> None:
     elif field == "rarity":
         options = ", ".join(get_rarities().keys())
         hint = f"Введите <b>новую редкость</b>.\nДоступно: {options}"
-    elif field == "photo":
-        hint = "Отправьте <b>фото</b> или File ID, или «-» чтобы удалить."
+    elif field == "media":
+        hint = "Отправьте <b>фото</b>, <b>GIF</b> или <b>видео</b>, или «-» чтобы удалить."
+    elif field == "timer":
+        hint = (
+            "Введите дату окончания доступности в формате\n"
+            "<code>ДД.ММ.ГГГГ ЧЧ:ММ</code>\n"
+            "Или «нет» — без таймера."
+        )
     else:
         hint = "Введите новое значение:"
 
@@ -5677,6 +7082,7 @@ async def adm_ecard_save(message: Message, state: FSMContext) -> None:
         await message.reply("❌ Карта исчезла.")
         return
 
+    # Переименование
     if field == "name":
         if not message.text:
             await message.reply("❌ Введите название текстом.")
@@ -5686,7 +7092,6 @@ async def adm_ecard_save(message: Message, state: FSMContext) -> None:
             await message.reply("❌ Карта с таким названием уже есть.")
             return
         cards_db[new_name] = cards_db.pop(name)
-        # Обновляем в инвентарях
         for uid, cards_list in user_cards.items():
             user_cards[uid] = [new_name if c == name else c for c in cards_list]
         save_user_cards()
@@ -5698,6 +7103,7 @@ async def adm_ecard_save(message: Message, state: FSMContext) -> None:
         )
         return
 
+    # Редкость
     if field == "rarity":
         if not message.text:
             await message.reply("❌ Введите редкость.")
@@ -5715,25 +7121,68 @@ async def adm_ecard_save(message: Message, state: FSMContext) -> None:
         )
         return
 
-    if field == "photo":
-        photo = ""
+    # Медиа
+    if field == "media":
+        media_type = "photo"
+        media = ""
         if message.photo:
-            photo = message.photo[-1].file_id
-        elif message.text:
-            txt = message.text.strip()
-            photo = "" if txt == "-" else txt
+            media_type = "photo"
+            media = message.photo[-1].file_id
+        elif message.animation:
+            media_type = "animation"
+            media = message.animation.file_id
+        elif message.video:
+            media_type = "video"
+            media = message.video.file_id
+        elif message.text and message.text.strip() == "-":
+            media_type = "photo"
+            media = ""
         else:
-            await message.reply("❌ Отправьте фото, File ID или «-».")
+            await message.reply("❌ Отправьте фото, GIF, видео или «-».")
             return
-        cards_db[name]["photo"] = photo
+        cards_db[name]["media_type"] = media_type
+        cards_db[name]["media"] = media if media_type != "photo" else ""
+        if media_type == "photo":
+            cards_db[name]["photo"] = media
         save_cards_db()
         await state.clear()
-        status = "обновлено" if photo else "удалено"
-        await message.reply(f"✅ Фото «{escape_html(name)}» {status}.",
-                             parse_mode=ParseMode.HTML)
+        await message.reply(
+            f"✅ Медиа «{escape_html(name)}» → <b>{media_type}</b>",
+            parse_mode=ParseMode.HTML,
+        )
         return
-        
-        
+
+    # Таймер доступности
+    if field == "timer":
+        if not message.text:
+            await message.reply("❌ Введите дату или «нет».")
+            return
+        txt = message.text.strip().lower()
+        if txt in ("нет", "0", "-"):
+            cards_db[name]["available_until"] = None
+            save_cards_db()
+            await state.clear()
+            await message.reply(f"✅ Таймер снят с «{escape_html(name)}»",
+                                 parse_mode=ParseMode.HTML)
+            return
+        try:
+            dt = datetime.strptime(message.text.strip(), "%d.%m.%Y %H:%M").replace(tzinfo=MSK)
+            cards_db[name]["available_until"] = dt.isoformat()
+            save_cards_db()
+            await state.clear()
+            await message.reply(
+                f"✅ Карта «{escape_html(name)}» доступна до <b>{dt.strftime('%d.%m.%Y %H:%M')}</b>",
+                parse_mode=ParseMode.HTML,
+            )
+        except Exception:
+            await message.reply("❌ Неверный формат. Используйте <code>ДД.ММ.ГГГГ ЧЧ:ММ</code>",
+                                 parse_mode=ParseMode.HTML)
+        return
+
+    await state.clear()
+    await message.reply("❌ Неизвестное поле.")
+    
+    
 # ============ НАСТРОЙКИ: МЕНЮ ============
 
 @router.callback_query(F.data == "adm_settings_menu")
@@ -5760,11 +7209,12 @@ async def adm_settings_menu(callback: CallbackQuery) -> None:
         [InlineKeyboardButton(text="💰 Цены продажи", callback_data="adm_set_sell_prices")],
         [InlineKeyboardButton(text="⚡ Цены апгрейда", callback_data="adm_set_upgrade_costs")],
         [InlineKeyboardButton(text="📝 Тексты", callback_data="adm_set_texts")],
+        [InlineKeyboardButton(text="🔘 Тексты кнопок", callback_data="adm_set_buttons")],
+        [InlineKeyboardButton(text="📥 Экспорт/Импорт текстов", callback_data="adm_texts_export")],
         [InlineKeyboardButton(text="♻️ Сбросить всё к дефолту", callback_data="adm_set_reset")],
         [InlineKeyboardButton(text="🔙 Назад", callback_data="adm_back")],
     ])
     await callback.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
-
 
 # ============ КУЛДАУН ============
 
@@ -5785,7 +7235,6 @@ async def adm_set_cooldown(callback: CallbackQuery, state: FSMContext) -> None:
         f"Введите новое значение в <b>секундах</b>:\n\n<i>Отмена: /cancel</i>",
         parse_mode=ParseMode.HTML,
     )
-
 
 # ============ РЕДКОСТИ: СПИСОК ============
 
@@ -5809,9 +7258,12 @@ async def show_rarities_menu(chat_id: int, message_id: int | None = None) -> Non
         chance = info.get("chance", 0)
         exp = info.get("exp", [0, 0])
         coins = info.get("coins", [0, 0])
+        avg_exp = (exp[0] + exp[1]) // 2
+        avg_coins = (coins[0] + coins[1]) // 2
         lines.append(
             f"{emoji} <b>{name}</b> — {chance}%\n"
-            f"   💎 {exp[0]}–{exp[1]} | 💸 {coins[0]}–{coins[1]}"
+            f"   💎 {exp[0]}–{exp[1]} <i>(~{avg_exp})</i> | "
+            f"💸 {coins[0]}–{coins[1]} <i>(~{avg_coins})</i>"
         )
 
     text = (
@@ -5840,7 +7292,7 @@ async def show_rarities_menu(chat_id: int, message_id: int | None = None) -> Non
     await bot.send_message(chat_id, text, reply_markup=markup, parse_mode=ParseMode.HTML)
 
 
-@router.callback_query(F.data.startswith("adm_rr:") & ~F.data.startswith("adm_rr_add"))
+@router.callback_query(F.data.startswith("adm_rr:") & ~F.data.startswith("adm_rr_add") & ~F.data.startswith("adm_rr_rename") & ~F.data.startswith("adm_rr_f") & ~F.data.startswith("adm_rr_del"))
 async def adm_rr_view(callback: CallbackQuery) -> None:
     if not is_admin(callback.from_user.id):
         await callback.answer()
@@ -5873,6 +7325,7 @@ async def adm_rr_view(callback: CallbackQuery) -> None:
         [InlineKeyboardButton(text="🎲 Шанс", callback_data=f"adm_rr_f:{name}:chance")],
         [InlineKeyboardButton(text="💎 Опыт (мин-макс)", callback_data=f"adm_rr_f:{name}:exp")],
         [InlineKeyboardButton(text="💸 Монеты (мин-макс)", callback_data=f"adm_rr_f:{name}:coins")],
+        [InlineKeyboardButton(text="📝 Переименовать", callback_data=f"adm_rr_rename:{name}")],
         [InlineKeyboardButton(text="🗑 Удалить редкость", callback_data=f"adm_rr_del:{name}")],
         [InlineKeyboardButton(text="🔙 К списку", callback_data="adm_set_rarities")],
     ])
@@ -5918,6 +7371,33 @@ async def adm_rr_field(callback: CallbackQuery, state: FSMContext) -> None:
         parse_mode=ParseMode.HTML,
     )
 
+# ============ ПЕРЕИМЕНОВАНИЕ РЕДКОСТИ ============
+
+@router.callback_query(F.data.startswith("adm_rr_rename:"))
+async def adm_rr_rename_start(callback: CallbackQuery, state: FSMContext) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+
+    old_name = callback.data.split(":", 1)[1]
+    if old_name not in get_rarities():
+        await callback.answer("❌ Редкость не найдена", show_alert=True)
+        return
+
+    await state.set_state(SettingsEdit.waiting_value)
+    await state.update_data(setting_key=f"rr_rename:{old_name}")
+
+    cards_count = sum(1 for d in cards_db.values() if d.get("rarity") == old_name)
+    await callback.message.answer(
+        f"📝 <b>Переименование редкости</b>\n"
+        f"{THICK_LINE}\n"
+        f"Старое имя: <b>{escape_html(old_name)}</b>\n"
+        f"🃏 Карт с этой редкостью: <b>{cards_count}</b>\n\n"
+        f"Введите <b>новое название</b>:\n\n<i>Отмена: /cancel</i>",
+        parse_mode=ParseMode.HTML,
+    )
+
 
 @router.callback_query(F.data.startswith("adm_rr_del:"))
 async def adm_rr_delete(callback: CallbackQuery) -> None:
@@ -5949,7 +7429,6 @@ async def adm_rr_delete(callback: CallbackQuery) -> None:
     await callback.answer(f"✅ «{name}» удалена")
     await show_rarities_menu(callback.message.chat.id,
                               message_id=callback.message.message_id)
-
 
 # ============ ДОБАВЛЕНИЕ РЕДКОСТИ ============
 
@@ -6133,7 +7612,6 @@ async def adm_rr_add_coins(message: Message, state: FSMContext) -> None:
         parse_mode=ParseMode.HTML,
     )
 
-
 # ============ ЦЕНЫ ПРОДАЖИ ============
 
 @router.callback_query(F.data == "adm_set_sell_prices")
@@ -6200,7 +7678,6 @@ async def adm_sell_edit(callback: CallbackQuery, state: FSMContext) -> None:
         parse_mode=ParseMode.HTML,
     )
 
-
 # ============ ЦЕНЫ АПГРЕЙДА ============
 
 @router.callback_query(F.data == "adm_set_upgrade_costs")
@@ -6215,6 +7692,47 @@ async def adm_set_upgrade_costs(callback: CallbackQuery) -> None:
     for branch, label in names.items():
         costs = upgrade_costs.get(branch, [])
         lines.append(f"{label} — <b>{len(costs)}</b> ур.\n   <code>{costs}</code>")
+
+    text = (
+        f"⚡ <b>ЦЕНЫ АПГРЕЙДА</b>\n"
+        f"{THICK_LINE}\n"
+        + "\n".join(lines) +
+        f"\n{THICK_LINE}\n"
+        f"Выберите ветку для редактирования:"
+    )
+
+    buttons = []
+    for branch, label in names.items():
+        buttons.append([InlineKeyboardButton(
+            text=label, callback_data=f"adm_upg_branch:{branch}"
+        )])
+    buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data="adm_settings_menu")])
+
+    await callback.message.answer(
+        text,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.callback_query(F.data.startswith("adm_upg_branch:"))
+async def adm_upg_branch(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+
+    branch = callback.data.split(":", 1)[1]
+    if branch not in upgrade_costs:
+        await callback.message.answer("❌ Неизвестная ветка.")
+        return
+
+    names = {"cooldown": "⏱ Кулдаун", "coins": "💸 Монетки", "exp": "💎 Опыт"}
+    costs = upgrade_costs[branch]
+
+    lines = []
+    for i, cost in enumerate(costs, 1):
+        lines.append(f"Ур. {i}: <b>{cost:,}</b>")
 
     text = (
         f"⚡ <b>ЦЕНЫ АПГРЕЙДА</b>\n"
@@ -6315,8 +7833,41 @@ async def adm_upg_set(callback: CallbackQuery, state: FSMContext) -> None:
         parse_mode=ParseMode.HTML,
     )
 
+# ============ СБРОС НАСТРОЕК ============
 
-# ============ ТЕКСТЫ ============
+@router.callback_query(F.data == "adm_set_reset")
+async def adm_set_reset(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="✅ Да, сбросить", callback_data="adm_set_reset_confirm")],
+        [InlineKeyboardButton(text="❌ Отмена", callback_data="adm_settings_menu")],
+    ])
+    await callback.message.answer(
+        f"⚠️ <b>Сброс всех настроек</b>\n\n"
+        f"Кулдаун, редкости, награды, тексты, кнопки вернутся к дефолтным.\n"
+        f"<b>Карты не тронуты.</b>",
+        reply_markup=kb, parse_mode=ParseMode.HTML,
+    )
+
+
+@router.callback_query(F.data == "adm_set_reset_confirm")
+async def adm_set_reset_confirm(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+
+    global settings
+    settings = _default_settings()
+    save_settings()
+    await callback.answer("✅ Сброшено")
+    await adm_settings_menu(callback)
+    
+    
+# ============ ТЕКСТЫ: КЛЮЧИ ============
 
 TEXT_KEYS = {
     "start": "Приветствие /start",
@@ -6333,8 +7884,24 @@ TEXT_KEYS = {
     "profile_body": "Тело профиля",
     "profile_vip": "Строка VIP в профиле",
     "top_header": "Заголовок топа",
+    "event_banner": "Баннер ивента",
 }
 
+BUTTON_KEYS = {
+    "bonus_button": "🎁 Бонус",
+    "vip_buy": "💳 Купить за {price} ⭐",
+    "sell_one": "💸 Продать 1 шт. (+{price})",
+    "sell_all": "💰 Продать всё (+{total})",
+    "inv_back": "🔙 Назад",
+    "inv_close": "❌ Закрыть",
+    "upgrade_cooldown": "⏱ Кулдаун (ур. {lvl}/{max})",
+    "upgrade_coins": "💸 Монетки (ур. {lvl}/{max})",
+    "upgrade_exp": "💎 Опыт (ур. {lvl}/{max})",
+    "upgrade_close": "❌ Закрыть",
+    "admin_close": "❌ Закрыть",
+}
+
+# ============ ТЕКСТЫ: СПИСОК ============
 
 @router.callback_query(F.data == "adm_set_texts")
 async def adm_set_texts(callback: CallbackQuery) -> None:
@@ -6347,6 +7914,7 @@ async def adm_set_texts(callback: CallbackQuery) -> None:
     for key, label in TEXT_KEYS.items():
         current = get_text(key)
         preview = current[:25] + ("…" if len(current) > 25 else "")
+        preview = preview.replace("\n", " ")
         buttons.append([InlineKeyboardButton(
             text=f"✏️ {label}: «{preview}»",
             callback_data=f"adm_text:{key}",
@@ -6360,11 +7928,11 @@ async def adm_set_texts(callback: CallbackQuery) -> None:
         f"• card_quote: <code>{{emoji}}</code>, <code>{{rarity}}</code>, "
         f"<code>{{collection}}</code>, <code>{{total}}</code>, <code>{{exp}}</code>, <code>{{coins}}</code>\n"
         f"• card_cooldown: <code>{{name}}</code>, <code>{{time}}</code>\n"
-        f"• next_card: <code>{{time}}</code>\n"
-        f"• next_bonus: <code>{{time}}</code>\n"
+        f"• next_card / next_bonus: <code>{{time}}</code>\n"
         f"• profile_body: <code>{{uid}}</code>, <code>{{name}}</code>, <code>{{vip}}</code>, "
         f"<code>{{cards}}</code>, <code>{{total}}</code>, <code>{{exp}}</code>, <code>{{coins}}</code>, "
         f"<code>{{cd_lvl}}</code>, <code>{{co_lvl}}</code>, <code>{{ex_lvl}}</code>\n"
+        f"• event_banner: <code>{{name}}</code>, <code>{{desc}}</code>\n"
         f"{THICK_LINE}\n"
         f"<i>HTML разрешён. <code>{{...}}</code> — обязательны.</i>"
     )
@@ -6391,46 +7959,182 @@ async def adm_text_value(callback: CallbackQuery, state: FSMContext) -> None:
     await state.update_data(setting_key=f"text:{key}")
 
     current = get_text(key)
+    # Превью с учётом лимита Telegram
+    preview = current
+    truncated = ""
+    if len(current) > 3000:
+        preview = current[:3000]
+        truncated = f"\n\n⚠️ <i>Показаны первые 3000 символов (всего {len(current)})</i>"
+
     await callback.message.answer(
         f"📝 <b>Редактирование: {escape_html(TEXT_KEYS[key])}</b>\n{THICK_LINE}\n"
-        f"<b>Текущий:</b>\n<pre>{escape_html(current)}</pre>\n{THICK_LINE}\n"
-        f"Введите новый текст:\n\n<i>/cancel</i>",
+        f"<b>Текущий:</b>\n<pre>{escape_html(preview)}</pre>{truncated}\n"
+        f"{THICK_LINE}\n"
+        f"Введите новый текст:\n"
+        f"<i>(отправьте «-», чтобы сбросить к дефолту)</i>\n\n<i>/cancel</i>",
         parse_mode=ParseMode.HTML,
     )
 
+# ============ КНОПКИ: СПИСОК ============
 
-# ============ СБРОС НАСТРОЕК ============
-
-@router.callback_query(F.data == "adm_set_reset")
-async def adm_set_reset(callback: CallbackQuery) -> None:
+@router.callback_query(F.data == "adm_set_buttons")
+async def adm_set_buttons(callback: CallbackQuery) -> None:
     if not is_admin(callback.from_user.id):
         await callback.answer()
         return
     await callback.answer()
 
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="✅ Да, сбросить", callback_data="adm_set_reset_confirm")],
-        [InlineKeyboardButton(text="❌ Отмена", callback_data="adm_settings_menu")],
-    ])
+    buttons = []
+    for key, default in BUTTON_KEYS.items():
+        current = get_button(key) if "{" not in default else default
+        # Показываем текущий текст (без плейсхолдеров)
+        try:
+            buttons_data = settings.get("buttons", {})
+            current = buttons_data.get(key, default)
+        except Exception:
+            current = default
+        preview = current[:25] + ("…" if len(current) > 25 else "")
+        buttons.append([InlineKeyboardButton(
+            text=f"✏️ {key}: «{preview}»",
+            callback_data=f"adm_button:{key}",
+        )])
+    buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data="adm_settings_menu")])
+
+    text = (
+        f"🔘 <b>ТЕКСТЫ КНОПОК</b>\n{THICK_LINE}\n"
+        f"<b>Плейсхолдеры (где применимо):</b>\n"
+        f"• vip_buy: <code>{{price}}</code>\n"
+        f"• sell_one: <code>{{price}}</code>\n"
+        f"• sell_all: <code>{{total}}</code>\n"
+        f"• upgrade_cooldown/coins/exp: <code>{{lvl}}</code>, <code>{{max}}</code>\n"
+        f"{THICK_LINE}\n"
+        f"<i>Ограничение: 30 символов на кнопку.</i>"
+    )
     await callback.message.answer(
-        f"⚠️ <b>Сброс всех настроек</b>\n\n"
-        f"Кулдаун, редкости, награды, тексты вернутся к дефолтным.\n"
-        f"<b>Карты не тронуты.</b>",
-        reply_markup=kb, parse_mode=ParseMode.HTML,
+        text,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
+        parse_mode=ParseMode.HTML,
     )
 
 
-@router.callback_query(F.data == "adm_set_reset_confirm")
-async def adm_set_reset_confirm(callback: CallbackQuery) -> None:
+@router.callback_query(F.data.startswith("adm_button:"))
+async def adm_button_value(callback: CallbackQuery, state: FSMContext) -> None:
     if not is_admin(callback.from_user.id):
         await callback.answer()
         return
+    await callback.answer()
 
-    global settings
-    settings = _default_settings()
-    save_settings()
-    await callback.answer("✅ Сброшено")
-    await adm_settings_menu(callback)
+    key = callback.data.split(":", 1)[1]
+    if key not in BUTTON_KEYS:
+        await callback.message.answer("❌ Неверный ключ.")
+        return
+
+    await state.set_state(SettingsEdit.waiting_value)
+    await state.update_data(setting_key=f"button:{key}")
+
+    buttons_data = settings.get("buttons", {})
+    current = buttons_data.get(key, BUTTON_KEYS[key])
+
+    await callback.message.answer(
+        f"🔘 <b>Редактирование кнопки</b>\n{THICK_LINE}\n"
+        f"<b>Ключ:</b> <code>{key}</code>\n"
+        f"<b>Текущий:</b> <code>{escape_html(current)}</code>\n"
+        f"{THICK_LINE}\n"
+        f"Введите новый текст кнопки (до 30 символов):\n"
+        f"<i>(отправьте «-», чтобы сбросить к дефолту)</i>\n\n<i>/cancel</i>",
+        parse_mode=ParseMode.HTML,
+    )
+
+# ============ ЭКСПОРТ / ИМПОРТ ТЕКСТОВ ============
+
+@router.callback_query(F.data == "adm_texts_export")
+async def adm_texts_export(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+
+    text = (
+        f"📥 <b>ЭКСПОРТ / ИМПОРТ ТЕКСТОВ</b>\n"
+        f"{THICK_LINE}\n"
+        f"<b>Экспорт</b> — скачать JSON с текущими текстами и кнопками.\n"
+        f"<b>Импорт</b> — загрузить JSON и заменить все тексты разом.\n"
+        f"{THICK_LINE}\n"
+        f"<i>Импорт заменит ТОЛЬКО texts и buttons.\n"
+        f"Редкости, цены, кулдауны — не тронуты.</i>"
+    )
+
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📤 Скачать JSON", callback_data="texts_do_export")],
+        [InlineKeyboardButton(text="📥 Загрузить JSON", callback_data="texts_do_import")],
+        [InlineKeyboardButton(text="🔙 Назад", callback_data="adm_settings_menu")],
+    ])
+    await callback.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+
+
+@router.callback_query(F.data == "texts_do_export")
+async def texts_do_export(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+
+    export_data = {
+        "version": 1,
+        "exported_at": now_msk().isoformat(),
+        "texts": settings.get("texts", {}),
+        "buttons": settings.get("buttons", {}),
+    }
+
+    content = json.dumps(export_data, ensure_ascii=False, indent=2)
+    buf = io.BytesIO(content.encode("utf-8"))
+    buf.name = f"texts_{now_msk().strftime('%Y%m%d_%H%M')}.json"
+    buf.seek(0)
+
+    try:
+        file = BufferedInputFile(buf.getvalue(), filename=buf.name)
+        await bot.send_document(
+            callback.message.chat.id, file,
+            caption=(
+                f"📤 <b>Экспорт текстов</b>\n"
+                f"{THICK_LINE}\n"
+                f"📝 Текстов: <b>{len(export_data['texts'])}</b>\n"
+                f"🔘 Кнопок: <b>{len(export_data['buttons'])}</b>\n"
+                f"📅 {now_msk().strftime('%d.%m.%Y %H:%M')} МСК"
+            ),
+            parse_mode=ParseMode.HTML,
+        )
+    except Exception as e:
+        await callback.message.answer(f"❌ Ошибка экспорта: {e}")
+
+
+@router.callback_query(F.data == "texts_do_import")
+async def texts_do_import(callback: CallbackQuery, state: FSMContext) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+
+    await state.set_state(SettingsEdit.waiting_value)
+    await state.update_data(setting_key="texts_import")
+
+    await callback.message.answer(
+        f"📥 <b>Импорт текстов</b>\n{THICK_LINE}\n"
+        f"Отправьте <b>.json</b> файл с экспортом текстов.\n\n"
+        f"<b>Ожидаемый формат:</b>\n"
+        f"<code>{{\"version\": 1, \"texts\": {{...}}, \"buttons\": {{...}}}}</code>\n\n"
+        f"⚠️ <i>Текущие тексты будут заменены.</i>\n\n"
+        f"<i>Отмена: /cancel</i>",
+        parse_mode=ParseMode.HTML,
+    )
+
+# ============ ОБРАБОТКА ИМПОРТА (в settings_value_input → Часть 23) ============
+# Логика импорта будет в Части 23 в settings_value_input,
+# потому что это обработчик SettingsEdit.waiting_value.
+# Здесь только константа для удобства:
+
+TEXTS_IMPORT_KEY = "texts_import"
+
 
 # ============ БЕЛЫЙ СПИСОК ============
 
@@ -6440,6 +8144,10 @@ async def adm_wl_menu(callback: CallbackQuery) -> None:
         await callback.answer()
         return
     await callback.answer()
+
+    if not is_feature_enabled("whitelist"):
+        await callback.message.answer("❌ Механика «Белый список» выключена.")
+        return
 
     status = "🟢 ВКЛ" if whitelist_enabled else "🔴 ВЫКЛ"
     text = (
@@ -6472,6 +8180,10 @@ async def wl_toggle(callback: CallbackQuery) -> None:
         await callback.answer()
         return
 
+    if not is_feature_enabled("whitelist"):
+        await callback.answer("❌ Механика выключена", show_alert=True)
+        return
+
     whitelist_enabled = not whitelist_enabled
     save_whitelist()
     status = "🟢 ВКЛ" if whitelist_enabled else "🔴 ВЫКЛ"
@@ -6485,6 +8197,10 @@ async def wl_add_start(callback: CallbackQuery, state: FSMContext) -> None:
         await callback.answer()
         return
     await callback.answer()
+
+    if not is_feature_enabled("whitelist"):
+        await callback.answer("❌ Механика выключена", show_alert=True)
+        return
 
     await state.set_state(SettingsEdit.waiting_value)
     await state.update_data(setting_key="wl_add")
@@ -6501,6 +8217,10 @@ async def wl_remove(callback: CallbackQuery) -> None:
         await callback.answer()
         return
     await callback.answer()
+
+    if not is_feature_enabled("whitelist"):
+        await callback.answer("❌ Механика выключена", show_alert=True)
+        return
 
     if not whitelist_ids:
         await callback.answer("📭 Список пуст", show_alert=True)
@@ -6558,11 +8278,14 @@ async def wl_rm(callback: CallbackQuery) -> None:
 
 @router.callback_query(F.data == "wl_clear")
 async def wl_clear(callback: CallbackQuery) -> None:
-    global whitelist_ids
     if not is_admin(callback.from_user.id):
         await callback.answer()
         return
     await callback.answer()
+
+    if not is_feature_enabled("whitelist"):
+        await callback.answer("❌ Механика выключена", show_alert=True)
+        return
 
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="✅ Да, очистить", callback_data="wl_clear_confirm")],
@@ -6588,7 +8311,6 @@ async def wl_clear_confirm(callback: CallbackQuery) -> None:
     await callback.answer(f"✅ Очищено {count} ID", show_alert=True)
     await adm_wl_menu(callback)
 
-
 # ============ ТЕХ. РЕЖИМ ============
 
 @router.callback_query(F.data == "adm_tech_menu")
@@ -6597,6 +8319,10 @@ async def adm_tech_menu(callback: CallbackQuery) -> None:
         await callback.answer()
         return
     await callback.answer()
+
+    if not is_feature_enabled("tech_mode"):
+        await callback.message.answer("❌ Механика «Тех. режим» выключена.")
+        return
 
     status = "ВКЛЮЧЁН" if tech_mode.get("enabled") else "выключен"
     current_msg = tech_mode.get("message", "—")
@@ -6631,6 +8357,10 @@ async def tech_toggle(callback: CallbackQuery) -> None:
         await callback.answer()
         return
 
+    if not is_feature_enabled("tech_mode"):
+        await callback.answer("❌ Механика выключена", show_alert=True)
+        return
+
     tech_mode["enabled"] = not tech_mode.get("enabled", False)
     save_tech_mode()
     status = "ВКЛЮЧЁН" if tech_mode["enabled"] else "выключен"
@@ -6645,6 +8375,10 @@ async def tech_text(callback: CallbackQuery, state: FSMContext) -> None:
         return
     await callback.answer()
 
+    if not is_feature_enabled("tech_mode"):
+        await callback.answer("❌ Механика выключена", show_alert=True)
+        return
+
     await state.set_state(SettingsEdit.waiting_value)
     await state.update_data(setting_key="tech_text")
     await callback.message.answer(
@@ -6653,8 +8387,7 @@ async def tech_text(callback: CallbackQuery, state: FSMContext) -> None:
         f"Введите новый текст:\n\n<i>Отмена: /cancel</i>",
         parse_mode=ParseMode.HTML,
     )
-    
-    
+
 # ============ МЕХАНИКИ (FEATURES) ============
 
 FEATURE_LABELS = {
@@ -6670,7 +8403,10 @@ FEATURE_LABELS = {
     "movement": "🎉 Движуха",
     "whitelist": "📋 Белый список",
     "tech_mode": "🔧 Тех. режим",
+    "events": "🎊 Ивенты",
+    "reports": "⚠️ Жалобы",
     "sell_cards": "💰 Продажа карт",
+    "fines": "💸 Штрафы",
 }
 
 
@@ -6723,30 +8459,82 @@ async def feat_toggle(callback: CallbackQuery) -> None:
     status = "✅ ВКЛ" if features[key] else "❌ ВЫКЛ"
     await callback.answer(f"{FEATURE_LABELS[key]}: {status}", show_alert=False)
 
-    # Перерисовываем меню
     await adm_features(callback)
     
     
-# ============ ПРИЁМ ЗНАЧЕНИЙ ============
+# ============ ПРИЁМ ЗНАЧЕНИЙ ИЗ НАСТРОЕК ============
 
 @router.message(SettingsEdit.waiting_value)
 async def settings_value_input(message: Message, state: FSMContext) -> None:
     if not is_admin(message.from_user.id):
         await state.clear()
         return
+
+    data = await state.get_data()
+    key = data.get("setting_key", "")
+
+    # === Отмена (текстом) ===
     if message.text and message.text.strip().lower() == "/cancel":
         await state.clear()
         await message.reply("❌ Отменено.")
         return
-    if not message.text:
-        await message.reply("❌ Введите текстом.")
+
+    # === ИМПОРТ ТЕКСТОВ (документ JSON) ===
+    if key == "texts_import":
+        if not message.document:
+            await message.reply(
+                "❌ Отправьте <b>.json</b> файл.\nИли /cancel.",
+                parse_mode=ParseMode.HTML,
+            )
+            return
+
+        try:
+            file_info = await bot.get_file(message.document.file_id)
+            downloaded = await bot.download_file(file_info.file_path)
+            content = downloaded.read().decode("utf-8")
+            imported = json.loads(content)
+        except Exception as e:
+            await state.clear()
+            await message.reply(f"❌ Ошибка чтения файла: {e}")
+            return
+
+        if not isinstance(imported, dict):
+            await message.reply("❌ JSON должен быть объектом.")
+            return
+
+        texts_imported = imported.get("texts", {})
+        buttons_imported = imported.get("buttons", {})
+
+        if not isinstance(texts_imported, dict) or not isinstance(buttons_imported, dict):
+            await message.reply("❌ Поля <code>texts</code> и <code>buttons</code> должны быть объектами.",
+                                 parse_mode=ParseMode.HTML)
+            return
+
+        # Заменяем только разрешённые ключи
+        settings["texts"] = dict(texts_imported)
+        settings["buttons"] = dict(buttons_imported)
+        save_settings()
+        await state.clear()
+
+        await message.reply(
+            f"✅ <b>Тексты импортированы!</b>\n"
+            f"{THICK_LINE}\n"
+            f"📝 Текстов: <b>{len(texts_imported)}</b>\n"
+            f"🔘 Кнопок: <b>{len(buttons_imported)}</b>\n"
+            f"{THICK_LINE}\n"
+            f"<i>Перезапуск не нужен — изменения уже применились.</i>",
+            parse_mode=ParseMode.HTML,
+        )
         return
 
-    data = await state.get_data()
-    key = data.get("setting_key", "")
+    # === Всё остальное — текстом ===
+    if not message.text:
+        await message.reply("❌ Введите текстом (или /cancel).")
+        return
+
     text = message.text.strip()
 
-    # Движуха
+    # ============ ДВИЖУХА ============
     if key == "movement":
         try:
             val = int(text)
@@ -6774,7 +8562,7 @@ async def settings_value_input(message: Message, state: FSMContext) -> None:
         )
         return
 
-    # Кулдаун
+    # ============ КУЛДАУН ============
     if key == "cooldown":
         try:
             val = int(text)
@@ -6789,7 +8577,7 @@ async def settings_value_input(message: Message, state: FSMContext) -> None:
             await message.reply("❌ Введите число секунд (≥0).")
         return
 
-    # VIP-настройки
+    # ============ VIP-НАСТРОЙКИ ============
     if key.startswith("vip:"):
         field = key.split(":", 1)[1]
 
@@ -6840,7 +8628,7 @@ async def settings_value_input(message: Message, state: FSMContext) -> None:
         await message.reply("❌ Неизвестное поле.")
         return
 
-        # Белый список — добавить
+    # ============ БЕЛЫЙ СПИСОК ============
     if key == "wl_add":
         try:
             uid = int(text)
@@ -6856,16 +8644,58 @@ async def settings_value_input(message: Message, state: FSMContext) -> None:
                              parse_mode=ParseMode.HTML)
         return
 
-    # Тех. режим — текст
+    # ============ ТЕХ. РЕЖИМ ============
     if key == "tech_text":
         tech_mode["message"] = text
         save_tech_mode()
         await state.clear()
-        await message.reply(f"✅ Текст тех. режима обновлён.",
-                             parse_mode=ParseMode.HTML)
+        await message.reply(f"✅ Текст тех. режима обновлён.", parse_mode=ParseMode.HTML)
         return
-    
-     # Редкости
+
+    # ============ ПЕРЕИМЕНОВАНИЕ РЕДКОСТИ (ДО rr:!) ============
+    if key.startswith("rr_rename:"):
+        old_name = key.split(":", 1)[1]
+        new_name = text.strip()
+
+        if not new_name:
+            await message.reply("❌ Пустое имя.")
+            return
+        if new_name in get_rarities():
+            await message.reply(f"❌ Редкость «{escape_html(new_name)}» уже есть.")
+            return
+
+        rarities = get_rarities()
+        data_rr = rarities.pop(old_name, None)
+        if data_rr is None:
+            await state.clear()
+            await message.reply("❌ Редкость исчезла.")
+            return
+        rarities[new_name] = data_rr
+        settings["rarities"] = rarities
+
+        # Меняем у всех карт
+        changed = 0
+        for card in cards_db.values():
+            if card.get("rarity") == old_name:
+                card["rarity"] = new_name
+                changed += 1
+        save_cards_db()
+
+        # Меняем в sell_prices
+        prices = settings.get("sell_prices", {})
+        if old_name in prices:
+            prices[new_name] = prices.pop(old_name)
+
+        save_settings()
+        await state.clear()
+        await message.reply(
+            f"✅ Переименовано: <b>{escape_html(old_name)}</b> → <b>{escape_html(new_name)}</b>\n"
+            f"🃏 Карт обновлено: <b>{changed}</b>",
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
+    # ============ РЕДКОСТИ ============
     if key.startswith("rr:"):
         parts = key.split(":", 2)
         if len(parts) < 3:
@@ -6925,7 +8755,7 @@ async def settings_value_input(message: Message, state: FSMContext) -> None:
         await message.reply("❌ Неизвестное поле.")
         return
 
-    # Цена продажи
+    # ============ ЦЕНА ПРОДАЖИ ============
     if key.startswith("sell:"):
         rarity = key.split(":", 1)[1]
         try:
@@ -6941,7 +8771,7 @@ async def settings_value_input(message: Message, state: FSMContext) -> None:
             await message.reply("❌ Введите целое число ≥0.")
         return
 
-    # Цена апгрейда
+    # ============ ЦЕНА АПГРЕЙДА ============
     if key.startswith("upg:"):
         parts = key.split(":")
         if len(parts) < 3:
@@ -6975,13 +8805,26 @@ async def settings_value_input(message: Message, state: FSMContext) -> None:
                              parse_mode=ParseMode.HTML)
         return
 
-    # Тексты
+    # ============ ТЕКСТЫ ============
     if key.startswith("text:"):
         tkey = key.split(":", 1)[1]
         if tkey not in TEXT_KEYS:
             await state.clear()
             await message.reply("❌ Неизвестный ключ.")
             return
+
+        # «-» → сброс к дефолту
+        if text == "-":
+            if tkey in settings.get("texts", {}):
+                del settings["texts"][tkey]
+                save_settings()
+                await state.clear()
+                await message.reply(f"✅ «{tkey}» сброшен к дефолту.")
+            else:
+                await state.clear()
+                await message.reply("⚠️ Уже дефолтный.")
+            return
+
         settings.setdefault("texts", {})[tkey] = text
         save_settings()
         await state.clear()
@@ -6989,11 +8832,66 @@ async def settings_value_input(message: Message, state: FSMContext) -> None:
                              parse_mode=ParseMode.HTML)
         return
 
+    # ============ КНОПКИ ============
+    if key.startswith("button:"):
+        bkey = key.split(":", 1)[1]
+        if bkey not in BUTTON_KEYS:
+            await state.clear()
+            await message.reply("❌ Неизвестный ключ.")
+            return
+
+        # «-» → сброс к дефолту
+        if text == "-":
+            if bkey in settings.get("buttons", {}):
+                del settings["buttons"][bkey]
+                save_settings()
+                await state.clear()
+                await message.reply(f"✅ Кнопка «{bkey}» сброшена к дефолту.")
+            else:
+                await state.clear()
+                await message.reply("⚠️ Уже дефолтная.")
+            return
+
+        # Валидация длины
+        if len(text) > 30:
+            await message.reply(
+                f"❌ Слишком длинно (<b>{len(text)}</b>). Максимум <b>30</b> символов.\n"
+                f"Попробуйте короче:",
+                parse_mode=ParseMode.HTML,
+            )
+            return
+
+        # Валидация плейсхолдеров
+        default = BUTTON_KEYS[bkey]
+        import re as _re
+        required = set(_re.findall(r"\{(\w+)\}", default))
+        provided = set(_re.findall(r"\{(\w+)\}", text))
+
+        missing = required - provided
+        if missing:
+            await message.reply(
+                f"❌ В тексте не хватает обязательных плейсхолдеров: "
+                f"<code>{', '.join('{'+m+'}' for m in missing)}</code>\n\n"
+                f"<i>Они нужны, чтобы бот подставил значения.</i>",
+                parse_mode=ParseMode.HTML,
+            )
+            return
+
+        settings.setdefault("buttons", {})[bkey] = text
+        save_settings()
+        await state.clear()
+        await message.reply(
+            f"✅ Кнопка «{escape_html(bkey)}» → <b>{escape_html(text)}</b>",
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
+    # ============ FALLBACK ============
     await state.clear()
     await message.reply("❌ Неизвестная настройка.")
     
     
-# ============ УПРАВЛЕНИЕ ИГРОКОМ ============
+# ============ УПРАВЛЕНИЕ ИГРОКОМ: ПОИСК ============
 
 @router.callback_query(F.data == "adm_players_menu")
 async def adm_players_menu(callback: CallbackQuery, state: FSMContext) -> None:
@@ -7004,9 +8902,9 @@ async def adm_players_menu(callback: CallbackQuery, state: FSMContext) -> None:
 
     await state.set_state(PlayerManage.waiting_find)
     await callback.message.answer(
-        f"👤 <b>УПРАВЛЕНИЕ ИГРОКОМ</b>\n"
+        f"👤 <b>ПОИСК ИГРОКА</b>\n"
         f"{THICK_LINE}\n"
-        f"Введите <b>ID</b> или <b>@username</b> игрока:\n\n"
+        f"Введите <b>ID</b>, <b>@username</b> или <b>имя</b>:\n\n"
         f"<i>Отмена: /cancel</i>",
         parse_mode=ParseMode.HTML,
     )
@@ -7023,20 +8921,36 @@ async def adm_find_player(message: Message, state: FSMContext) -> None:
         return
 
     raw = (message.text or "").strip()
+    if not raw:
+        await message.reply("❌ Введите ID, @username или имя.")
+        return
+
     target_id = None
 
+    # 1. ID
     try:
         target_id = int(raw)
     except ValueError:
         target_id = None
 
+    # 2. @username — прямой запрос к Telegram
     if target_id is None and raw.startswith("@"):
-        uname = raw.lstrip("@").lower()
-        all_uids = _all_players_ids()
-        for uid in all_uids:
+        try:
+            ch = await bot.get_chat(raw)
+            target_id = ch.id
+        except Exception as e:
+            print(f"[FIND] @{raw}: {e}")
+
+    # 3. Имя — перебор известных
+    if target_id is None and not raw.isdigit() and not raw.startswith("@"):
+        q = raw.lower()
+        for uid in _all_players_ids():
             try:
                 ch = await bot.get_chat(uid)
-                if ch.username and ch.username.lower() == uname:
+                if ch.first_name and ch.first_name.lower() == q:
+                    target_id = uid
+                    break
+                if ch.username and ch.username.lower() == q:
                     target_id = uid
                     break
             except Exception:
@@ -7050,9 +8964,18 @@ async def adm_find_player(message: Message, state: FSMContext) -> None:
         )
         return
 
+    # Если шли из модерации — редирект на бан
+    data = await state.get_data()
+    mod_action = data.get("mod_action")
     await state.clear()
+
+    if mod_action == "block":
+        await start_block_flow(message.chat.id, message.from_user.id, target_id)
+        return
+
     await show_player_menu(message.chat.id, target_id)
 
+# ============ УПРАВЛЕНИЕ ИГРОКОМ: МЕНЮ ============
 
 async def show_player_menu(chat_id: int, target_id: int,
                             message_id: int | None = None) -> None:
@@ -7094,15 +9017,33 @@ async def show_player_menu(chat_id: int, target_id: int,
 
     vip_text = get_vip_expiry_text(target_id) or "❌ Нет"
 
-    # Прокачка
     cd_lvl = get_upgrade_level(target_id, "cooldown")
     co_lvl = get_upgrade_level(target_id, "coins")
     ex_lvl = get_upgrade_level(target_id, "exp")
 
+    # Статусы
+    statuses = []
+    if is_blocked(target_id):
+        reason = get_block_reason(target_id)
+        statuses.append(f"🚫 Забанен ({escape_html(reason[:40])})")
+    if not statuses:
+        statuses.append("✅ Активен")
+    status_text = "\n".join(statuses)
+
+    # Кастомный ник (ищем в истории)
+    display_nick = None
+    for entry in reversed(user_history.get(target_id, [])):
+        if entry.get("action") == "Кастомный ник":
+            display_nick = entry.get("details")
+            break
+    nick_text = f"\n🏷 Ник: <b>{escape_html(display_nick)}</b>" if display_nick else ""
+
     text = (
         f"👤 <b>{escape_html(name)}</b>{vip_mark}\n"
         f"{THICK_LINE}\n"
-        f"🆔 ID: <code>{target_id}</code>\n"
+        f"🆔 ID: <code>{target_id}</code>{nick_text}\n"
+        f"{status_text}\n"
+        f"{THICK_LINE}\n"
         f"💸 Монеты: <b>{coins:,}</b>\n"
         f"💎 Опыт: <b>{exp:,}</b>\n"
         f"🃏 Карт: <b>{cards_count}</b>\n"
@@ -7119,11 +9060,16 @@ async def show_player_menu(chat_id: int, target_id: int,
          InlineKeyboardButton(text="💎 Опыт", callback_data=f"plr_field:{target_id}:exp")],
         [InlineKeyboardButton(text="🃏 Выдать карту", callback_data=f"plr_give_card:{target_id}"),
          InlineKeyboardButton(text="🗑 Забрать карту", callback_data=f"plr_take_card:{target_id}")],
-        [InlineKeyboardButton(text="⭐ VIP", callback_data=f"plr_vip:{target_id}"),
-         InlineKeyboardButton(text="📦 Очистить инвентарь", callback_data=f"plr_clear_inv:{target_id}")],
-        [InlineKeyboardButton(text="🔄 Сброс КД карт", callback_data=f"plr_reset_cd:{target_id}"),
+        [InlineKeyboardButton(text="📦 Инвентарь", callback_data=f"plr_inventory:{target_id}"),
+         InlineKeyboardButton(text="📥 Экспорт JSON", callback_data=f"plr_export:{target_id}")],
+        [InlineKeyboardButton(text="⚡ Прокачка", callback_data=f"plr_upg_menu:{target_id}"),
+         InlineKeyboardButton(text="⭐ VIP", callback_data=f"plr_vip_menu:{target_id}")],
+        [InlineKeyboardButton(text="⏱ Сброс КД карт", callback_data=f"plr_reset_cd:{target_id}"),
          InlineKeyboardButton(text="🎁 Сброс КД бонуса", callback_data=f"plr_reset_bonus:{target_id}")],
-        [InlineKeyboardButton(text="⚡ Сброс прокачки", callback_data=f"plr_reset_upg:{target_id}")],
+        [InlineKeyboardButton(text="⏱ Установить КД", callback_data=f"plr_set_cd:{target_id}"),
+         InlineKeyboardButton(text="🏷 Изменить ник", callback_data=f"plr_set_nick:{target_id}")],
+        [InlineKeyboardButton(text="💸 Штраф", callback_data=f"plr_fine:{target_id}"),
+         InlineKeyboardButton(text="📦 Очистить инвентарь", callback_data=f"plr_clear_inv:{target_id}")],
         [InlineKeyboardButton(text="📜 История", callback_data=f"plr_hist:{target_id}")],
         [InlineKeyboardButton(text="🧹 Очистить игрока", callback_data=f"plr_wipe:{target_id}")],
         [InlineKeyboardButton(text="🗑 УДАЛИТЬ ВЕЗДЕ", callback_data=f"plr_delete:{target_id}")],
@@ -7139,38 +9085,663 @@ async def show_player_menu(chat_id: int, target_id: int,
             pass
     await bot.send_message(chat_id, text, reply_markup=kb, parse_mode=ParseMode.HTML)
 
+# ============ ЕДИНЫЙ ОБРАБОТЧИК ВВОДА (все поля) ============
 
-@router.callback_query(F.data.startswith("plr_field:"))
-async def plr_field(callback: CallbackQuery, state: FSMContext) -> None:
+@router.message(PlayerManage.waiting_value)
+async def plr_value_input(message: Message, state: FSMContext) -> None:
+    """
+    Единый обработчик PlayerManage.waiting_value:
+    монеты, опыт, VIP-дата, установка КД, ник.
+    """
+    if not is_admin(message.from_user.id):
+        await state.clear()
+        return
+    if message.text and message.text.strip().lower() == "/cancel":
+        await state.clear()
+        await message.reply("❌ Отменено.")
+        return
+
+    data = await state.get_data()
+    target_id = data.get("plr_target")
+    field = data.get("plr_field")
+
+    if not target_id or not field:
+        await state.clear()
+        await message.reply("❌ Сессия истекла.")
+        return
+
+    # === VIP ДО ДАТЫ (концепт 39) ===
+    if field == "vip_date":
+        if not message.text:
+            await message.reply("❌ Введите дату.")
+            return
+        try:
+            dt = datetime.strptime(message.text.strip(), "%d.%m.%Y %H:%M").replace(tzinfo=MSK)
+            if dt <= now_msk():
+                await message.reply("❌ Дата должна быть в будущем.")
+                return
+        except Exception:
+            await message.reply("❌ Формат: <code>ДД.ММ.ГГГГ ЧЧ:ММ</code>",
+                                 parse_mode=ParseMode.HTML)
+            return
+
+        user_vip_promos[target_id] = {"expires_at": dt}
+        save_vip_promos()
+        log_action(message.from_user.id, "Выдал VIP до даты (админ)",
+                   f"{target_id} до {dt.isoformat()}")
+        await state.clear()
+
+        await message.reply(
+            f"✅ VIP для <code>{target_id}</code> до <b>{dt.strftime('%d.%m.%Y %H:%M')} МСК</b>",
+            parse_mode=ParseMode.HTML,
+        )
+        await show_player_menu(message.chat.id, target_id)
+        return
+
+    # === УСТАНОВИТЬ КД (концепт 40) ===
+    if field == "set_cd":
+        if not message.text:
+            await message.reply("❌ Введите число секунд.")
+            return
+        try:
+            seconds = int(message.text.strip())
+            if seconds < 0:
+                raise ValueError
+        except ValueError:
+            await message.reply("❌ Введите целое число секунд (≥0).")
+            return
+
+        if seconds == 0:
+            user_cooldowns.pop(target_id, None)
+        else:
+            # «Осталось N секунд» → last = now - (cooldown - N)
+            cd = get_cooldown_for_user(target_id)
+            if cd <= 0:
+                # У админа/VIP кулдаун может быть 0 — тогда просто ставим last = now
+                user_cooldowns[target_id] = now_msk()
+            else:
+                user_cooldowns[target_id] = now_msk() - timedelta(seconds=cd - seconds)
+        save_user_cooldowns()
+        log_action(message.from_user.id, "Установил КД (админ)", f"{target_id} = {seconds}с")
+        await state.clear()
+
+        await message.reply(
+            f"✅ Кулдаун карт для <code>{target_id}</code>: <b>{seconds} сек</b>",
+            parse_mode=ParseMode.HTML,
+        )
+        await show_player_menu(message.chat.id, target_id)
+        return
+
+    # === КАСТОМНЫЙ НИК (концепт 42) ===
+    if field == "nick":
+        if not message.text:
+            await message.reply("❌ Введите ник текстом (или «-» для сброса).")
+            return
+
+        nick = message.text.strip()
+
+        if nick == "-":
+            # Удаляем все записи «Кастомный ник»
+            hist = user_history.get(target_id, [])
+            user_history[target_id] = [e for e in hist if e.get("action") != "Кастомный ник"]
+            save_history()
+            await state.clear()
+            await message.reply("✅ Ник сброшен.")
+            await show_player_menu(message.chat.id, target_id)
+            return
+
+        if len(nick) > 32:
+            await message.reply("❌ Максимум 32 символа.")
+            return
+
+        log_action(target_id, "Кастомный ник", nick)
+        save_history()
+        await state.clear()
+
+        await message.reply(
+            f"✅ Кастомный ник для <code>{target_id}</code>: <b>{escape_html(nick)}</b>",
+            parse_mode=ParseMode.HTML,
+        )
+        await show_player_menu(message.chat.id, target_id)
+        return
+
+    # === МОНЕТЫ / ОПЫТ (установить точное значение) ===
+    try:
+        val = int((message.text or "").strip())
+        if val < 0:
+            raise ValueError
+    except Exception:
+        await message.reply("❌ Введите целое число ≥0.")
+        return
+
+    if field == "coins":
+        user_coins[target_id] = val
+        save_coins()
+        label = "💸 Монеты"
+    elif field == "exp":
+        user_exp[target_id] = val
+        save_exp()
+        label = "💎 Опыт"
+    else:
+        await state.clear()
+        await message.reply("❌ Неизвестное поле.")
+        return
+
+    log_action(message.from_user.id, "Изменил поле игрока",
+               f"{target_id} {field}={val}")
+
+    await state.clear()
+
+    await message.reply(
+        f"✅ {label} игрока <code>{target_id}</code> → <b>{val:,}</b>",
+        parse_mode=ParseMode.HTML,
+    )
+    await show_player_menu(message.chat.id, target_id)
+
+# ============ ИНВЕНТАРЬ ИГРОКА (просмотр) ============
+
+@router.callback_query(F.data.startswith("plr_inventory:"))
+async def plr_inventory(callback: CallbackQuery) -> None:
     if not is_admin(callback.from_user.id):
         await callback.answer()
         return
+    try:
+        target_id = int(callback.data.split(":", 1)[1])
+    except Exception:
+        await callback.answer("❌ Ошибка")
+        return
+    await callback.answer()
+    await show_admin_player_inventory(callback.message.chat.id, target_id, 0,
+                                       message_id=callback.message.message_id)
+
+
+async def show_admin_player_inventory(chat_id: int, target_id: int, page: int = 0,
+                                       message_id: int | None = None) -> None:
+    inv = _inventory_counts(target_id)
+    if not inv:
+        text = (
+            f"📦 <b>ИНВЕНТАРЬ ИГРОКА</b>\n"
+            f"🆔 <code>{target_id}</code>\n"
+            f"{THICK_LINE}\n"
+            f"📭 Пусто."
+        )
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🔙 К игроку", callback_data=f"plr_back:{target_id}")],
+        ])
+        if message_id:
+            try:
+                await bot.edit_message_text(text, chat_id=chat_id, message_id=message_id,
+                                            reply_markup=kb, parse_mode=ParseMode.HTML)
+                return
+            except Exception:
+                pass
+        await bot.send_message(chat_id, text, reply_markup=kb, parse_mode=ParseMode.HTML)
+        return
+
+    sorted_cards = sorted(inv.items(), key=lambda x: x[0])
+    total_items = len(sorted_cards)
+    total_pages = max(1, (total_items + ADMIN_INVENTORY_PER_PAGE - 1) // ADMIN_INVENTORY_PER_PAGE)
+    page = max(0, min(page, total_pages - 1))
+    start = page * ADMIN_INVENTORY_PER_PAGE
+    page_items = sorted_cards[start:start + ADMIN_INVENTORY_PER_PAGE]
+
+    lines = []
+    for card_name, count in page_items:
+        rarity = get_card_rarity(card_name)
+        emoji = (get_rarity(rarity) or {}).get("emoji", "❔")
+        icon = get_card_media_icon(card_name)
+        lines.append(f"{icon} {emoji} <b>{escape_html(card_name)}</b> — {count} шт.")
+
+    buttons = []
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton(text="◀️",
+                                          callback_data=f"plr_inv_page:{target_id}:{page - 1}"))
+    nav.append(InlineKeyboardButton(text=f"{page + 1}/{total_pages}", callback_data="plr_noop"))
+    if page < total_pages - 1:
+        nav.append(InlineKeyboardButton(text="▶️",
+                                          callback_data=f"plr_inv_page:{target_id}:{page + 1}"))
+    if nav:
+        buttons.append(nav)
+    buttons.append([InlineKeyboardButton(text="🔙 К игроку", callback_data=f"plr_back:{target_id}")])
+
+    text = (
+        f"📦 <b>ИНВЕНТАРЬ ИГРОКА</b>\n"
+        f"🆔 <code>{target_id}</code>\n"
+        f"{THICK_LINE}\n"
+        f"Всего уникальных: <b>{total_items}</b>\n"
+        f"Страница: <b>{page + 1}/{total_pages}</b>\n"
+        f"{THICK_LINE}\n"
+        + "\n".join(lines) +
+        f"\n{THICK_LINE}"
+    )
+
+    markup = InlineKeyboardMarkup(inline_keyboard=buttons)
+    if message_id:
+        try:
+            await bot.edit_message_text(text, chat_id=chat_id, message_id=message_id,
+                                        reply_markup=markup, parse_mode=ParseMode.HTML)
+            return
+        except Exception:
+            pass
+    await bot.send_message(chat_id, text, reply_markup=markup, parse_mode=ParseMode.HTML)
+
+
+@router.callback_query(F.data.startswith("plr_inv_page:"))
+async def plr_inv_page(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    try:
+        raw = callback.data[len("plr_inv_page:"):]
+        target_str, page_str = raw.split(":")
+        target_id = int(target_str)
+        page = int(page_str)
+    except Exception:
+        await callback.answer("❌ Ошибка")
+        return
+    await callback.answer()
+    await show_admin_player_inventory(callback.message.chat.id, target_id, page,
+                                       message_id=callback.message.message_id)
+
+# ============ ЭКСПОРТ ИГРОКА (концепт 15) ============
+
+@router.callback_query(F.data.startswith("plr_export:"))
+async def plr_export(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    try:
+        target_id = int(callback.data.split(":", 1)[1])
+    except Exception:
+        await callback.answer("❌ Ошибка")
+        return
     await callback.answer()
 
-    _, target_str, field = callback.data.split(":")
-    target_id = int(target_str)
+    try:
+        ch = await bot.get_chat(target_id)
+        name = ch.first_name or f"ID {target_id}"
+        if ch.username:
+            name += f" (@{ch.username})"
+    except Exception:
+        name = f"ID {target_id}"
+
+    export_data = {
+        "version": 1,
+        "exported_at": now_msk().isoformat(),
+        "user_id": target_id,
+        "name": name,
+        "coins": user_coins.get(target_id, 0),
+        "exp": user_exp.get(target_id, 0),
+        "cards": list(user_cards.get(target_id, [])),
+        "upgrades": user_upgrades.get(target_id, {}),
+        "vip_forever": target_id in user_vip,
+        "vip_promo": (
+            user_vip_promos[target_id]["expires_at"].isoformat()
+            if target_id in user_vip_promos else None
+        ),
+        "bonus_last_used": user_bonus.get(target_id, {}).get("last_used"),
+        "cooldown_last": (
+            user_cooldowns[target_id].isoformat()
+            if target_id in user_cooldowns else None
+        ),
+        "history": user_history.get(target_id, []),
+        "blocked": is_blocked(target_id),
+        "blocked_reason": get_block_reason(target_id) if is_blocked(target_id) else None,
+    }
+
+    content = json.dumps(export_data, ensure_ascii=False, indent=2, default=str)
+    filename = f"player_{target_id}_{now_msk().strftime('%Y%m%d_%H%M')}.json"
+
+    try:
+        file = BufferedInputFile(content.encode("utf-8"), filename=filename)
+        await bot.send_document(
+            callback.message.chat.id, file,
+            caption=(
+                f"📥 <b>Экспорт игрока</b>\n"
+                f"{THICK_LINE}\n"
+                f"🆔 <code>{target_id}</code>\n"
+                f"📝 {escape_html(name)}\n"
+                f"🃏 Карт: <b>{len(export_data['cards'])}</b>\n"
+                f"📜 Записей истории: <b>{len(export_data['history'])}</b>"
+            ),
+            parse_mode=ParseMode.HTML,
+        )
+    except Exception as e:
+        await callback.message.answer(f"❌ Ошибка экспорта: {e}")
+
+# ============ ПРОКАЧКА ИГРОКА ============
+
+@router.callback_query(F.data.startswith("plr_upg_menu:"))
+async def plr_upg_menu(callback: CallbackQuery, state: FSMContext) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    try:
+        target_id = int(callback.data.split(":", 1)[1])
+    except Exception:
+        await callback.answer("❌ Ошибка")
+        return
+    await callback.answer()
+
+    cd_lvl = get_upgrade_level(target_id, "cooldown")
+    co_lvl = get_upgrade_level(target_id, "coins")
+    ex_lvl = get_upgrade_level(target_id, "exp")
+
+    cd_max = get_upgrade_max_level("cooldown")
+    co_max = get_upgrade_max_level("coins")
+    ex_max = get_upgrade_max_level("exp")
+
+    text = (
+        f"⚡ <b>ПРОКАЧКА ИГРОКА</b>\n"
+        f"🆔 <code>{target_id}</code>\n"
+        f"{THICK_LINE}\n"
+        f"⏱ Кулдаун: <b>{cd_lvl}/{cd_max}</b>\n"
+        f"💸 Монетки: <b>{co_lvl}/{co_max}</b>\n"
+        f"💎 Опыт: <b>{ex_lvl}/{ex_max}</b>\n"
+        f"{THICK_LINE}"
+    )
+
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(
+            text=f"⏱ Кулдаун ({cd_lvl}/{cd_max})",
+            callback_data=f"plr_upg_set:{target_id}:cooldown"
+        )],
+        [InlineKeyboardButton(
+            text=f"💸 Монетки ({co_lvl}/{co_max})",
+            callback_data=f"plr_upg_set:{target_id}:coins"
+        )],
+        [InlineKeyboardButton(
+            text=f"💎 Опыт ({ex_lvl}/{ex_max})",
+            callback_data=f"plr_upg_set:{target_id}:exp"
+        )],
+        [InlineKeyboardButton(text="🔄 Сбросить всё", callback_data=f"plr_reset_upg:{target_id}")],
+        [InlineKeyboardButton(text="🔙 К игроку", callback_data=f"plr_back:{target_id}")],
+    ])
+    try:
+        await bot.edit_message_text(text, chat_id=callback.message.chat.id,
+                                    message_id=callback.message.message_id,
+                                    reply_markup=kb, parse_mode=ParseMode.HTML)
+    except Exception:
+        await bot.send_message(callback.message.chat.id, text,
+                               reply_markup=kb, parse_mode=ParseMode.HTML)
+
+
+@router.callback_query(F.data.startswith("plr_upg_set:"))
+async def plr_upg_set_start(callback: CallbackQuery, state: FSMContext) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    try:
+        _, target_str, branch = callback.data.split(":")
+        target_id = int(target_str)
+    except Exception:
+        await callback.answer("❌ Ошибка")
+        return
+    await callback.answer()
+
+    if branch not in ("cooldown", "coins", "exp"):
+        await callback.answer("❌ Неверная ветка", show_alert=True)
+        return
+
+    cur_lvl = get_upgrade_level(target_id, branch)
+    max_lvl = get_upgrade_max_level(branch)
+    names = {"cooldown": "⏱ Кулдаун", "coins": "💸 Монетки", "exp": "💎 Опыт"}
 
     await state.set_state(PlayerManage.waiting_value)
-    await state.update_data(plr_target=target_id, plr_field=field)
-
-    if field == "coins":
-        cur = user_coins.get(target_id, 0)
-        label = "💸 Монеты"
-    else:
-        cur = user_exp.get(target_id, 0)
-        label = "💎 Опыт"
+    await state.update_data(plr_target=target_id, plr_field=f"upg:{branch}")
 
     await callback.message.answer(
-        f"{label} у игрока <code>{target_id}</code>\n"
+        f"⚡ <b>{names[branch]}</b>\n"
+        f"🆔 <code>{target_id}</code>\n"
         f"{THICK_LINE}\n"
-        f"Сейчас: <b>{cur:,}</b>\n\n"
-        f"Введите новое значение (≥0):\n\n<i>/cancel</i>",
+        f"Сейчас: <b>{cur_lvl}/{max_lvl}</b>\n\n"
+        f"Введите новый уровень (0–{max_lvl}):\n\n<i>/cancel</i>",
         parse_mode=ParseMode.HTML,
     )
 
 
-@router.message(PlayerManage.waiting_value)
-async def plr_value_input(message: Message, state: FSMContext) -> None:
+@router.callback_query(F.data.startswith("plr_reset_upg:"))
+async def plr_reset_upg(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    target_id = int(callback.data.split(":", 1)[1])
+    user_upgrades[target_id] = {"cooldown": 0, "coins": 0, "exp": 0}
+    save_upgrades()
+    log_action(callback.from_user.id, "Сбросил прокачку (админ)", str(target_id))
+    await callback.answer("✅ Прокачка сброшена", show_alert=True)
+    await show_player_menu(callback.message.chat.id, target_id,
+                            message_id=callback.message.message_id)
+
+# ============ VIP ИГРОКА ============
+
+@router.callback_query(F.data.startswith("plr_vip_menu:"))
+async def plr_vip_menu(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    try:
+        target_id = int(callback.data.split(":", 1)[1])
+    except Exception:
+        await callback.answer("❌ Ошибка")
+        return
+    await callback.answer()
+
+    vip_text = get_vip_expiry_text(target_id) or "❌ Нет"
+
+    text = (
+        f"⭐ <b>VIP ИГРОКА</b>\n"
+        f"🆔 <code>{target_id}</code>\n"
+        f"{THICK_LINE}\n"
+        f"Статус: <b>{vip_text}</b>\n"
+        f"{THICK_LINE}"
+    )
+
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="✅ Выдать на 30 дней",
+                                callback_data=f"plr_vip_give:{target_id}")],
+        [InlineKeyboardButton(text="⏱ Выдать навсегда",
+                                callback_data=f"plr_vip_forever:{target_id}")],
+        [InlineKeyboardButton(text="📅 Выдать до даты",
+                                callback_data=f"plr_vip_date:{target_id}")],
+        [InlineKeyboardButton(text="❌ Забрать VIP",
+                                callback_data=f"plr_vip_take:{target_id}")],
+        [InlineKeyboardButton(text="🔙 К игроку", callback_data=f"plr_back:{target_id}")],
+    ])
+    try:
+        await bot.edit_message_text(text, chat_id=callback.message.chat.id,
+                                    message_id=callback.message.message_id,
+                                    reply_markup=kb, parse_mode=ParseMode.HTML)
+    except Exception:
+        await bot.send_message(callback.message.chat.id, text,
+                               reply_markup=kb, parse_mode=ParseMode.HTML)
+
+
+@router.callback_query(F.data.startswith("plr_vip_give:"))
+async def plr_vip_give(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    target_id = int(callback.data.split(":", 1)[1])
+
+    existing = user_vip_promos.get(target_id, {}).get("expires_at")
+    base = now_msk()
+    if existing and existing > base:
+        base = existing
+    expires = base + timedelta(days=30)
+    user_vip_promos[target_id] = {"expires_at": expires}
+    save_vip_promos()
+    log_action(callback.from_user.id, "Выдал VIP (админ)", f"{target_id} на 30 дней")
+
+    await callback.answer("⭐ VIP выдан на 30 дней", show_alert=True)
+    await show_player_menu(callback.message.chat.id, target_id,
+                            message_id=callback.message.message_id)
+
+
+@router.callback_query(F.data.startswith("plr_vip_forever:"))
+async def plr_vip_forever(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    target_id = int(callback.data.split(":", 1)[1])
+
+    user_vip[target_id] = True
+    user_vip_promos.pop(target_id, None)
+    save_vip()
+    save_vip_promos()
+    log_action(callback.from_user.id, "Выдал VIP навсегда (админ)", str(target_id))
+
+    await callback.answer("⭐ VIP навсегда", show_alert=True)
+    await show_player_menu(callback.message.chat.id, target_id,
+                            message_id=callback.message.message_id)
+
+
+@router.callback_query(F.data.startswith("plr_vip_take:"))
+async def plr_vip_take(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    target_id = int(callback.data.split(":", 1)[1])
+
+    had = target_id in user_vip or target_id in user_vip_promos
+    user_vip.pop(target_id, None)
+    user_vip_promos.pop(target_id, None)
+    save_vip()
+    save_vip_promos()
+    log_action(callback.from_user.id, "Забрал VIP (админ)", str(target_id))
+
+    if had:
+        await callback.answer("✅ VIP забран", show_alert=True)
+    else:
+        await callback.answer("⚠️ У игрока не было VIP", show_alert=True)
+
+    await show_player_menu(callback.message.chat.id, target_id,
+                            message_id=callback.message.message_id)
+
+
+@router.callback_query(F.data.startswith("plr_vip_date:"))
+async def plr_vip_date(callback: CallbackQuery, state: FSMContext) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+    target_id = int(callback.data.split(":", 1)[1])
+
+    await state.set_state(PlayerManage.waiting_value)
+    await state.update_data(plr_target=target_id, plr_field="vip_date")
+
+    await callback.message.answer(
+        f"📅 <b>VIP до даты</b>\n{THICK_LINE}\n"
+        f"🆔 <code>{target_id}</code>\n\n"
+        f"Введите дату в формате <code>ДД.ММ.ГГГГ ЧЧ:ММ</code>\n"
+        f"Например: <code>31.12.2026 23:59</code>\n\n"
+        f"<i>Отмена: /cancel</i>",
+        parse_mode=ParseMode.HTML,
+    )
+
+# ============ СБРОС КУЛДАУНОВ ============
+
+@router.callback_query(F.data.startswith("plr_reset_cd:"))
+async def plr_reset_cd(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    target_id = int(callback.data.split(":", 1)[1])
+    user_cooldowns.pop(target_id, None)
+    save_user_cooldowns()
+    await callback.answer("✅ Кулдаун карт сброшен", show_alert=True)
+    await show_player_menu(callback.message.chat.id, target_id,
+                            message_id=callback.message.message_id)
+
+
+@router.callback_query(F.data.startswith("plr_reset_bonus:"))
+async def plr_reset_bonus(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    target_id = int(callback.data.split(":", 1)[1])
+    if target_id in user_bonus:
+        user_bonus.pop(target_id, None)
+        save_bonus()
+    await callback.answer("✅ Кулдаун бонуса сброшен", show_alert=True)
+    await show_player_menu(callback.message.chat.id, target_id,
+                            message_id=callback.message.message_id)
+
+# ============ УСТАНОВИТЬ КД ============
+
+@router.callback_query(F.data.startswith("plr_set_cd:"))
+async def plr_set_cd(callback: CallbackQuery, state: FSMContext) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+    target_id = int(callback.data.split(":", 1)[1])
+
+    await state.set_state(PlayerManage.waiting_value)
+    await state.update_data(plr_target=target_id, plr_field="set_cd")
+
+    await callback.message.answer(
+        f"⏱ <b>Установить кулдаун карт</b>\n{THICK_LINE}\n"
+        f"🆔 <code>{target_id}</code>\n\n"
+        f"Введите <b>секунды</b> (сколько ещё ждать):\n"
+        f"<i>0 = готов сейчас</i>\n\n"
+        f"<i>Отмена: /cancel</i>",
+        parse_mode=ParseMode.HTML,
+    )
+
+# ============ НИК ============
+
+@router.callback_query(F.data.startswith("plr_set_nick:"))
+async def plr_set_nick(callback: CallbackQuery, state: FSMContext) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+    target_id = int(callback.data.split(":", 1)[1])
+
+    await state.set_state(PlayerManage.waiting_value)
+    await state.update_data(plr_target=target_id, plr_field="nick")
+
+    await callback.message.answer(
+        f"🏷 <b>Кастомный ник</b>\n{THICK_LINE}\n"
+        f"🆔 <code>{target_id}</code>\n\n"
+        f"Введите новый отображаемый ник (до 32 символов):\n"
+        f"<i>Отправить «-» — сбросить</i>\n\n"
+        f"<i>Отмена: /cancel</i>",
+        parse_mode=ParseMode.HTML,
+    )
+
+# ============ ШТРАФ ============
+
+@router.callback_query(F.data.startswith("plr_fine:"))
+async def plr_fine_start(callback: CallbackQuery, state: FSMContext) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+    target_id = int(callback.data.split(":", 1)[1])
+
+    if not is_feature_enabled("fines"):
+        await callback.answer("❌ Штрафы выключены", show_alert=True)
+        return
+
+    balance = user_coins.get(target_id, 0)
+    await state.set_state(PlayerManage.waiting_fine_amount)
+    await state.update_data(fine_target=target_id)
+
+    await callback.message.answer(
+        f"💸 <b>Штраф игрока</b>\n{THICK_LINE}\n"
+        f"🆔 <code>{target_id}</code>\n"
+        f"💰 Баланс: <b>{balance:,}</b>\n\n"
+        f"Введите <b>сумму штрафа</b> (монет, ≥1):\n\n"
+        f"<i>Отмена: /cancel</i>",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.message(PlayerManage.waiting_fine_amount)
+async def plr_fine_amount(message: Message, state: FSMContext) -> None:
     if not is_admin(message.from_user.id):
         await state.clear()
         return
@@ -7180,38 +9751,88 @@ async def plr_value_input(message: Message, state: FSMContext) -> None:
         return
 
     try:
-        val = int((message.text or "").strip())
-        if val < 0:
+        amount = int((message.text or "").strip())
+        if amount < 1:
             raise ValueError
     except Exception:
-        await message.reply("❌ Введите целое число ≥0.")
+        await message.reply("❌ Введите целое число ≥1.")
         return
 
     data = await state.get_data()
-    target_id = data.get("plr_target")
-    field = data.get("plr_field")
-    await state.clear()
-
-    if not target_id or not field:
+    target_id = data.get("fine_target")
+    if not target_id:
+        await state.clear()
         await message.reply("❌ Сессия истекла.")
         return
 
-    if field == "coins":
-        user_coins[target_id] = val
-        save_coins()
-        label = "💸 Монеты"
-    else:
-        user_exp[target_id] = val
-        save_exp()
-        label = "💎 Опыт"
+    balance = user_coins.get(target_id, 0)
+    if balance <= 0:
+        await state.clear()
+        await message.reply("❌ У игрока нет монет для списания.")
+        return
 
-    log_action(message.from_user.id, "Изменил поле игрока", f"{target_id} {field}={val}")
+    actual = min(amount, balance)
+    await state.update_data(fine_amount=actual)
+    await state.set_state(PlayerManage.waiting_fine_reason)
 
     await message.reply(
-        f"✅ {label} игрока <code>{target_id}</code> → <b>{val:,}</b>",
+        f"💸 Сумма штрафа: <b>{actual:,}</b> монет\n"
+        f"{THICK_LINE}\n"
+        f"Введите <b>причину</b> штрафа (до 100 символов):\n\n"
+        f"<i>Отмена: /cancel</i>",
         parse_mode=ParseMode.HTML,
     )
 
+
+@router.message(PlayerManage.waiting_fine_reason)
+async def plr_fine_reason(message: Message, state: FSMContext) -> None:
+    if not is_admin(message.from_user.id):
+        await state.clear()
+        return
+    if message.text and message.text.strip().lower() == "/cancel":
+        await state.clear()
+        await message.reply("❌ Отменено.")
+        return
+
+    if not message.text or len(message.text.strip()) < 3:
+        await message.reply("❌ Причина минимум 3 символа.")
+        return
+
+    data = await state.get_data()
+    target_id = data.get("fine_target")
+    amount = data.get("fine_amount", 0)
+    await state.clear()
+
+    if not target_id or not amount:
+        await message.reply("❌ Сессия истекла.")
+        return
+
+    reason = message.text.strip()[:100]
+
+    user_coins[target_id] = max(0, user_coins.get(target_id, 0) - amount)
+    save_coins()
+    log_action(target_id, "Штраф", f"-{amount} монет ({reason})")
+    log_action(message.from_user.id, "Выписал штраф", f"{target_id}: -{amount} ({reason})")
+
+    await message.reply(
+        f"✅ <b>Штраф выписан</b>\n{THICK_LINE}\n"
+        f"🆔 <code>{target_id}</code>\n"
+        f"💸 Списано: <b>{amount:,}</b> монет\n"
+        f"📝 Причина: {escape_html(reason)}",
+        parse_mode=ParseMode.HTML,
+    )
+
+    try:
+        await bot.send_message(
+            target_id,
+            f"💸 <b>Вам выписан штраф</b>\n"
+            f"{THICK_LINE}\n"
+            f"Сумма: <b>{amount:,}</b> монет\n"
+            f"Причина: {escape_html(reason)}",
+            parse_mode=ParseMode.HTML,
+        )
+    except Exception:
+        pass
 
 # ============ ВЫДАЧА / ЗАБОР КАРТ ============
 
@@ -7270,9 +9891,10 @@ async def show_player_card_picker(chat_id: int, state: FSMContext,
     for idx_in_page, card_name in enumerate(page_items):
         rarity = get_card_rarity(card_name)
         emoji = (get_rarity(rarity) or {}).get("emoji", "❔")
+        icon = get_card_media_icon(card_name)
         global_idx = start + idx_in_page
         buttons.append([InlineKeyboardButton(
-            text=f"{emoji} {card_name} [{rarity}]",
+            text=f"{icon} {emoji} {card_name} [{rarity}]",
             callback_data=f"plr_pick_card:{global_idx}",
         )])
 
@@ -7302,8 +9924,8 @@ async def show_player_card_picker(chat_id: int, state: FSMContext,
         except Exception:
             pass
     await bot.send_message(chat_id, text, reply_markup=markup, parse_mode=ParseMode.HTML)
-
-
+    
+    
 @router.callback_query(F.data == "plr_noop")
 async def plr_noop(callback: CallbackQuery) -> None:
     await callback.answer()
@@ -7339,7 +9961,8 @@ async def plr_pick_card(callback: CallbackQuery, state: FSMContext) -> None:
         card_name = pool[global_idx]
         user_cards.setdefault(target_id, []).append(card_name)
         save_user_cards()
-        log_action(callback.from_user.id, "Выдал карту (админ)", f"{card_name} → {target_id}")
+        log_action(callback.from_user.id, "Выдал карту (админ)",
+                   f"{card_name} → {target_id}")
         await callback.answer(f"✅ Выдана: {card_name}", show_alert=True)
     else:
         pool = sorted(set(user_cards.get(target_id, [])))
@@ -7350,7 +9973,8 @@ async def plr_pick_card(callback: CallbackQuery, state: FSMContext) -> None:
         if card_name in user_cards.get(target_id, []):
             user_cards[target_id].remove(card_name)
             save_user_cards()
-            log_action(callback.from_user.id, "Забрал карту (админ)", f"{card_name} ← {target_id}")
+            log_action(callback.from_user.id, "Забрал карту (админ)",
+                       f"{card_name} ← {target_id}")
             await callback.answer(f"🗑 Забрана: {card_name}", show_alert=True)
         else:
             await callback.answer("❌ Уже нет", show_alert=True)
@@ -7373,30 +9997,7 @@ async def plr_back(callback: CallbackQuery) -> None:
         pass
     await show_player_menu(callback.message.chat.id, target_id)
 
-
-# ============ VIP / СБРОСЫ / ОЧИСТКА / УДАЛЕНИЕ ============
-
-@router.callback_query(F.data.startswith("plr_vip:"))
-async def plr_vip(callback: CallbackQuery) -> None:
-    if not is_admin(callback.from_user.id):
-        await callback.answer()
-        return
-    await callback.answer()
-    target_id = int(callback.data.split(":")[1])
-    has = has_active_vip(target_id)
-    if has:
-        user_vip.pop(target_id, None)
-        user_vip_promos.pop(target_id, None)
-        save_vip()
-        save_vip_promos()
-        await callback.answer("❌ VIP забран", show_alert=True)
-    else:
-        user_vip_promos[target_id] = {"expires_at": now_msk() + timedelta(days=30)}
-        save_vip_promos()
-        await callback.answer("⭐ VIP выдан на 30 дней", show_alert=True)
-    await show_player_menu(callback.message.chat.id, target_id,
-                            message_id=callback.message.message_id)
-
+# ============ ОЧИСТКА ИНВЕНТАРЯ ============
 
 @router.callback_query(F.data.startswith("plr_clear_inv:"))
 async def plr_clear_inv(callback: CallbackQuery) -> None:
@@ -7426,7 +10027,8 @@ async def plr_clear_inv_confirm(callback: CallbackQuery) -> None:
     count = len(user_cards.get(target_id, []))
     user_cards[target_id] = []
     save_user_cards()
-    log_action(callback.from_user.id, "Очистил инвентарь (админ)", f"{target_id}, {count} карт")
+    log_action(callback.from_user.id, "Очистил инвентарь (админ)",
+               f"{target_id}, {count} карт")
     await callback.answer(f"✅ Очищено {count} карт", show_alert=True)
     try:
         await callback.message.delete()
@@ -7434,46 +10036,7 @@ async def plr_clear_inv_confirm(callback: CallbackQuery) -> None:
         pass
     await show_player_menu(callback.message.chat.id, target_id)
 
-
-@router.callback_query(F.data.startswith("plr_reset_cd:"))
-async def plr_reset_cd(callback: CallbackQuery) -> None:
-    if not is_admin(callback.from_user.id):
-        await callback.answer()
-        return
-    target_id = int(callback.data.split(":")[1])
-    user_cooldowns.pop(target_id, None)
-    save_user_cooldowns()
-    await callback.answer("✅ Кулдаун карт сброшен", show_alert=True)
-    await show_player_menu(callback.message.chat.id, target_id,
-                            message_id=callback.message.message_id)
-
-
-@router.callback_query(F.data.startswith("plr_reset_bonus:"))
-async def plr_reset_bonus(callback: CallbackQuery) -> None:
-    if not is_admin(callback.from_user.id):
-        await callback.answer()
-        return
-    target_id = int(callback.data.split(":")[1])
-    if target_id in user_bonus:
-        user_bonus.pop(target_id, None)
-        save_bonus()
-    await callback.answer("✅ Кулдаун бонуса сброшен", show_alert=True)
-    await show_player_menu(callback.message.chat.id, target_id,
-                            message_id=callback.message.message_id)
-
-
-@router.callback_query(F.data.startswith("plr_reset_upg:"))
-async def plr_reset_upg(callback: CallbackQuery) -> None:
-    if not is_admin(callback.from_user.id):
-        await callback.answer()
-        return
-    target_id = int(callback.data.split(":")[1])
-    user_upgrades[target_id] = {"cooldown": 0, "coins": 0, "exp": 0}
-    save_upgrades()
-    await callback.answer("✅ Прокачка сброшена", show_alert=True)
-    await show_player_menu(callback.message.chat.id, target_id,
-                            message_id=callback.message.message_id)
-
+# ============ ИСТОРИЯ ============
 
 @router.callback_query(F.data.startswith("plr_hist:"))
 async def plr_hist(callback: CallbackQuery) -> None:
@@ -7511,6 +10074,7 @@ async def plr_hist(callback: CallbackQuery) -> None:
     await callback.answer()
     await callback.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
 
+# ============ ОЧИСТКА ИГРОКА ============
 
 @router.callback_query(F.data.startswith("plr_wipe:"))
 async def plr_wipe(callback: CallbackQuery) -> None:
@@ -7526,7 +10090,7 @@ async def plr_wipe(callback: CallbackQuery) -> None:
     await callback.message.answer(
         f"⚠️ <b>Очистить игрока <code>{target_id}</code>?</b>\n"
         f"{THICK_LINE}\n"
-        f"Будут сброшены: монеты, опыт, карты, VIP, кулдауны, прокачка.\n"
+        f"Будут сброшены: монеты, опыт, карты, VIP, кулдауны, прокачка, бонус.\n"
         f"<b>Необратимо!</b>",
         reply_markup=kb, parse_mode=ParseMode.HTML,
     )
@@ -7562,6 +10126,7 @@ async def plr_wipe_confirm(callback: CallbackQuery) -> None:
         pass
     await show_player_menu(callback.message.chat.id, target_id)
 
+# ============ ПОЛНОЕ УДАЛЕНИЕ ============
 
 @router.callback_query(F.data.startswith("plr_delete:"))
 async def plr_delete(callback: CallbackQuery) -> None:
@@ -7592,6 +10157,7 @@ async def plr_delete_confirm(callback: CallbackQuery) -> None:
     for d in (user_coins, user_exp, user_cards, user_vip, user_vip_promos,
               user_cooldowns, user_bonus, user_upgrades, user_history):
         d.pop(target_id, None)
+    blocked_users.pop(target_id, None)
     save_coins()
     save_exp()
     save_user_cards()
@@ -7601,6 +10167,7 @@ async def plr_delete_confirm(callback: CallbackQuery) -> None:
     save_bonus()
     save_upgrades()
     save_history()
+    save_blocked_users()
     log_action(callback.from_user.id, "ПОЛНОЕ УДАЛЕНИЕ игрока (админ)", str(target_id))
     await callback.answer("✅ Удалено", show_alert=True)
     try:
@@ -7666,8 +10233,7 @@ async def adm_admin_add(callback: CallbackQuery, state: FSMContext) -> None:
     await state.update_data(action="add")
     await callback.message.answer(
         f"👑 <b>Назначить админа</b>\n{THICK_LINE}\n"
-        f"Отправьте <b>ID пользователя</b>.\n\n"
-        f"<i>Как узнать ID: пусть игрок напишет @userinfobot</i>\n\n"
+        f"Отправьте <b>ID</b> или <b>@username</b>.\n\n"
         f"<i>Отмена: /cancel</i>",
         parse_mode=ParseMode.HTML,
     )
@@ -7683,7 +10249,7 @@ async def adm_admin_remove(callback: CallbackQuery, state: FSMContext) -> None:
     await state.update_data(action="remove")
     await callback.message.answer(
         f"👑 <b>Снять админа</b>\n{THICK_LINE}\n"
-        f"Отправьте <b>ID пользователя</b>.\n\n"
+        f"Отправьте <b>ID</b> или <b>@username</b>.\n\n"
         f"<i>Отмена: /cancel</i>",
         parse_mode=ParseMode.HTML,
     )
@@ -7699,12 +10265,13 @@ async def adm_admin_id_input(message: Message, state: FSMContext) -> None:
         await message.reply("❌ Отменено.")
         return
     if not message.text:
-        await message.reply("❌ Отправьте ID числом.")
+        await message.reply("❌ Введите ID или @username.")
         return
-    try:
-        target_id = int(message.text.strip())
-    except ValueError:
-        await message.reply("❌ ID должен быть числом.")
+
+    target_id = await _resolve_target_id(message.text)
+
+    if not target_id:
+        await message.reply("❌ Не удалось определить игрока. Попробуйте снова (или /cancel):")
         return
 
     data = await state.get_data()
@@ -7767,8 +10334,432 @@ async def adm_admins_close(callback: CallbackQuery) -> None:
         await callback.message.delete()
     except Exception:
         pass
-        
-        
+
+# ============ /PING + UPTIME (концепт 100) ============
+
+@router.message(Command("ping"))
+async def ping_command(message: Message) -> None:
+    if not is_admin(message.from_user.id):
+        return
+
+    t0 = time.time()
+    try:
+        await bot.get_me()
+        latency = int((time.time() - t0) * 1000)
+    except Exception:
+        latency = -1
+
+    # Uptime
+    if bot_start_time:
+        delta = now_msk() - bot_start_time
+        total_sec = int(delta.total_seconds())
+        days = total_sec // 86400
+        hours = (total_sec % 86400) // 3600
+        minutes = (total_sec % 3600) // 60
+        seconds = total_sec % 60
+        uptime_text = f"{days}д {hours}ч {minutes}м {seconds}с"
+    else:
+        uptime_text = "—"
+
+    online = len(get_online_players(15))
+
+    text = (
+        f"🏓 <b>PONG</b>\n"
+        f"{THICK_LINE}\n"
+        f"⚡ Задержка: <b>{latency} мс</b>\n"
+        f"⏱ Uptime: <b>{uptime_text}</b>\n"
+        f"🕐 Время: <b>{now_msk().strftime('%d.%m.%Y %H:%M:%S')} МСК</b>\n"
+        f"👥 Онлайн (15 мин): <b>{online}</b>\n"
+        f"🃏 Карт: <b>{len(cards_db)}</b>\n"
+        f"👤 Игроков: <b>{len(_all_players_ids())}</b>\n"
+        f"{THICK_LINE}"
+    )
+    await message.reply(text, parse_mode=ParseMode.HTML)
+
+# ============ ИВЕНТЫ (концепты 25-29) ============
+
+@router.callback_query(F.data == "adm_events_menu")
+async def adm_events_menu(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+
+    if not is_feature_enabled("events"):
+        await callback.message.answer("❌ Механика «Ивенты» выключена.")
+        return
+
+    active = get_active_events()
+
+    lines = []
+    for evt in active:
+        until = evt.get("until", "")
+        try:
+            until_text = parse_dt(until).strftime("%d.%m %H:%M")
+        except Exception:
+            until_text = "—"
+        buffs = evt.get("buffs", {})
+        buffs_text = []
+        if buffs.get("exp_mult", 1.0) != 1.0:
+            buffs_text.append(f"💎×{buffs['exp_mult']}")
+        if buffs.get("coins_mult", 1.0) != 1.0:
+            buffs_text.append(f"💸×{buffs['coins_mult']}")
+        if buffs.get("rare_chance_mult", 1.0) != 1.0:
+            buffs_text.append(f"🎲×{buffs['rare_chance_mult']}")
+        lines.append(
+            f"🎉 <b>{escape_html(evt.get('name', '—'))}</b>\n"
+            f"   {' | '.join(buffs_text) if buffs_text else 'без бонусов'}\n"
+            f"   ⏳ до {until_text}"
+        )
+
+    text = (
+        f"🎊 <b>ИВЕНТЫ</b>\n"
+        f"{THICK_LINE}\n"
+        f"Активных: <b>{len(active)}</b>\n"
+        f"{THICK_LINE}\n"
+        + ("\n".join(lines) if lines else "<i>Нет активных ивентов</i>") +
+        f"\n{THICK_LINE}"
+    )
+
+    buttons = []
+    for i, evt in enumerate(active):
+        eid = evt.get("id")
+        buttons.append([InlineKeyboardButton(
+            text=f"⚙️ {evt.get('name', '—')}",
+            callback_data=f"evt_manage:{eid}",
+        )])
+    buttons.append([InlineKeyboardButton(text="➕ Создать ивент", callback_data="evt_create")])
+    buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data="adm_back")])
+
+    markup = InlineKeyboardMarkup(inline_keyboard=buttons)
+    try:
+        await callback.message.edit_text(text, reply_markup=markup, parse_mode=ParseMode.HTML)
+    except Exception:
+        await callback.message.answer(text, reply_markup=markup, parse_mode=ParseMode.HTML)
+
+
+@router.callback_query(F.data == "evt_create")
+async def evt_create_start(callback: CallbackQuery, state: FSMContext) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+
+    await state.set_state(NewEvent.waiting_name)
+    await callback.message.answer(
+        f"➕ <b>Новый ивент — Шаг 1/4</b>\n"
+        f"{THICK_LINE}\n"
+        f"Введите <b>название</b> ивента:\n"
+        f"<i>Например: «Лавина монет»</i>\n\n"
+        f"<i>Отмена: /cancel</i>",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.message(NewEvent.waiting_name)
+async def evt_create_name(message: Message, state: FSMContext) -> None:
+    if not is_admin(message.from_user.id):
+        await state.clear()
+        return
+    if message.text and message.text.strip().lower() == "/cancel":
+        await state.clear()
+        await message.reply("❌ Отменено.")
+        return
+    if not message.text or len(message.text.strip()) < 2:
+        await message.reply("❌ Минимум 2 символа.")
+        return
+
+    await state.update_data(evt_name=message.text.strip()[:40])
+    await state.set_state(NewEvent.waiting_desc)
+    await message.reply(
+        f"📝 <b>Шаг 2/4</b> — описание ивента (до 100 символов):\n"
+        f"<i>Или «-» — без описания</i>\n\n<i>/cancel</i>",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.message(NewEvent.waiting_desc)
+async def evt_create_desc(message: Message, state: FSMContext) -> None:
+    if not is_admin(message.from_user.id):
+        await state.clear()
+        return
+    if message.text and message.text.strip().lower() == "/cancel":
+        await state.clear()
+        await message.reply("❌ Отменено.")
+        return
+
+    desc = (message.text or "").strip()
+    if desc == "-":
+        desc = ""
+    desc = desc[:100]
+    await state.update_data(evt_desc=desc)
+
+    await state.set_state(NewEvent.waiting_hours)
+    await message.reply(
+        f"⏳ <b>Шаг 3/4</b> — длительность в <b>часах</b>:\n"
+        f"<i>Например: 2 (два часа)</i>\n\n<i>/cancel</i>",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.message(NewEvent.waiting_hours)
+async def evt_create_hours(message: Message, state: FSMContext) -> None:
+    if not is_admin(message.from_user.id):
+        await state.clear()
+        return
+    if message.text and message.text.strip().lower() == "/cancel":
+        await state.clear()
+        await message.reply("❌ Отменено.")
+        return
+
+    try:
+        hours = float((message.text or "").strip().replace(",", "."))
+        if hours <= 0 or hours > 720:  # максимум 30 дней
+            raise ValueError
+    except Exception:
+        await message.reply("❌ Введите число часов от 0.1 до 720.")
+        return
+
+    await state.update_data(evt_hours=hours)
+    await state.set_state(NewEvent.waiting_buffs)
+    await message.reply(
+        f"🎁 <b>Шаг 4/4</b> — бонусы ивента\n"
+        f"{THICK_LINE}\n"
+        f"Введите <b>3 числа</b> через пробел:\n"
+        f"<code>XP_mult COINS_mult RARE_mult</code>\n\n"
+        f"<i>Например: <code>2 2 3</code> = ×2 опыт, ×2 монеты, ×3 шанс редких</i>\n"
+        f"<i>Если бонус не нужен — ставьте 1</i>\n\n<i>/cancel</i>",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.message(NewEvent.waiting_buffs)
+async def evt_create_buffs(message: Message, state: FSMContext) -> None:
+    if not is_admin(message.from_user.id):
+        await state.clear()
+        return
+    if message.text and message.text.strip().lower() == "/cancel":
+        await state.clear()
+        await message.reply("❌ Отменено.")
+        return
+
+    parts = (message.text or "").strip().split()
+    if len(parts) != 3:
+        await message.reply("❌ Нужно ровно 3 числа: XP COINS RARE")
+        return
+
+    try:
+        xp_mult = float(parts[0].replace(",", "."))
+        coins_mult = float(parts[1].replace(",", "."))
+        rare_mult = float(parts[2].replace(",", "."))
+        if any(v <= 0 for v in (xp_mult, coins_mult, rare_mult)):
+            raise ValueError
+    except Exception:
+        await message.reply("❌ Все числа должны быть > 0.")
+        return
+
+    data = await state.get_data()
+    await state.clear()
+
+    name = data.get("evt_name", "Ивент")
+    desc = data.get("evt_desc", "")
+    hours = data.get("evt_hours", 1)
+
+    until_dt = now_msk() + timedelta(hours=hours)
+    evt_id = f"evt_{int(now_msk().timestamp())}_{random.randint(100, 999)}"
+
+    new_event = {
+        "id": evt_id,
+        "name": name,
+        "description": desc,
+        "until": until_dt.isoformat(),
+        "buffs": {
+            "exp_mult": xp_mult,
+            "coins_mult": coins_mult,
+            "rare_chance_mult": rare_mult,
+        },
+        "enabled": True,
+        "paused_until": None,
+    }
+
+    events_list = settings.setdefault("custom_events", [])
+    events_list.append(new_event)
+    save_settings()
+
+    log_action(message.from_user.id, "Создал ивент", f"{name} ({evt_id})")
+
+    await message.reply(
+        f"✅ <b>Ивент создан!</b>\n"
+        f"{THICK_LINE}\n"
+        f"🎉 Название: <b>{escape_html(name)}</b>\n"
+        f"📝 Описание: {escape_html(desc) if desc else '—'}\n"
+        f"🎁 Бонусы: 💎×{xp_mult} | 💸×{coins_mult} | 🎲×{rare_mult}\n"
+        f"⏳ До: <b>{until_dt.strftime('%d.%m.%Y %H:%M')} МСК</b>\n"
+        f"{THICK_LINE}",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.callback_query(F.data.startswith("evt_manage:"))
+async def evt_manage(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+    await callback.answer()
+
+    evt_id = callback.data.split(":", 1)[1]
+    events_list = settings.get("custom_events", [])
+    evt = next((e for e in events_list if e.get("id") == evt_id), None)
+
+    if not evt:
+        await callback.answer("❌ Ивент не найден", show_alert=True)
+        return
+
+    until = evt.get("until", "")
+    try:
+        until_text = parse_dt(until).strftime("%d.%m.%Y %H:%M")
+    except Exception:
+        until_text = "—"
+
+    buffs = evt.get("buffs", {})
+    paused_until = evt.get("paused_until")
+    pause_text = ""
+    if paused_until:
+        try:
+            pause_text = f"\n⏸ Пауза до: <b>{parse_dt(paused_until).strftime('%d.%m %H:%M')}</b>"
+        except Exception:
+            pass
+
+    text = (
+        f"⚙️ <b>{escape_html(evt.get('name', '—'))}</b>\n"
+        f"{THICK_LINE}\n"
+        f"📝 {escape_html(evt.get('description', '') or '—')}\n"
+        f"{THICK_LINE}\n"
+        f"🎁 Бонусы:\n"
+        f"  💎 Опыт: <b>×{buffs.get('exp_mult', 1.0)}</b>\n"
+        f"  💸 Монеты: <b>×{buffs.get('coins_mult', 1.0)}</b>\n"
+        f"  🎲 Шанс редких: <b>×{buffs.get('rare_chance_mult', 1.0)}</b>\n"
+        f"{THICK_LINE}\n"
+        f"⏳ До: <b>{until_text}</b>{pause_text}\n"
+        f"{THICK_LINE}"
+    )
+
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="⏸ Пауза (на 1ч)", callback_data=f"evt_pause:{evt_id}")],
+        [InlineKeyboardButton(text="⏩ Продлить на 1ч", callback_data=f"evt_extend:{evt_id}")],
+        [InlineKeyboardButton(text="🗑 Удалить ивент", callback_data=f"evt_delete:{evt_id}")],
+        [InlineKeyboardButton(text="🔙 К ивентам", callback_data="adm_events_menu")],
+    ])
+    try:
+        await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+    except Exception:
+        await callback.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+
+
+@router.callback_query(F.data.startswith("evt_pause:"))
+async def evt_pause(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+
+    evt_id = callback.data.split(":", 1)[1]
+    events_list = settings.get("custom_events", [])
+    evt = next((e for e in events_list if e.get("id") == evt_id), None)
+
+    if not evt:
+        await callback.answer("❌ Не найден")
+        return
+
+    # Пауза = сдвигаем until вперёд на 1 час
+    try:
+        until = parse_dt(evt["until"])
+        evt["until"] = (until + timedelta(hours=1)).isoformat()
+        evt["paused_until"] = (now_msk() + timedelta(hours=1)).isoformat()
+        save_settings()
+        await callback.answer("⏸ Ивент на паузе 1 час", show_alert=True)
+    except Exception as e:
+        await callback.answer(f"❌ {e}", show_alert=True)
+
+    await evt_manage(callback)
+
+
+@router.callback_query(F.data.startswith("evt_extend:"))
+async def evt_extend(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+
+    evt_id = callback.data.split(":", 1)[1]
+    events_list = settings.get("custom_events", [])
+    evt = next((e for e in events_list if e.get("id") == evt_id), None)
+
+    if not evt:
+        await callback.answer("❌ Не найден")
+        return
+
+    try:
+        until = parse_dt(evt["until"])
+        evt["until"] = (until + timedelta(hours=1)).isoformat()
+        save_settings()
+        await callback.answer("⏩ Продлён на 1 час", show_alert=True)
+    except Exception as e:
+        await callback.answer(f"❌ {e}", show_alert=True)
+
+    await evt_manage(callback)
+
+
+@router.callback_query(F.data.startswith("evt_delete:"))
+async def evt_delete(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer()
+        return
+
+    evt_id = callback.data.split(":", 1)[1]
+    events_list = settings.get("custom_events", [])
+    new_list = [e for e in events_list if e.get("id") != evt_id]
+
+    if len(new_list) == len(events_list):
+        await callback.answer("❌ Не найден")
+        return
+
+    settings["custom_events"] = new_list
+    save_settings()
+    await callback.answer("🗑 Ивент удалён", show_alert=True)
+    await adm_events_menu(callback)
+
+# ============ ИВЕНТЫ: АВТООЧИСТКА ============
+
+async def events_cleanup_loop() -> None:
+    """Раз в 5 минут убирает истёкшие ивенты."""
+    while True:
+        try:
+            await asyncio.sleep(300)
+            events_list = settings.get("custom_events", [])
+            if not events_list:
+                continue
+            now = now_msk()
+            new_list = []
+            removed = 0
+            for evt in events_list:
+                until = evt.get("until")
+                if not until:
+                    continue
+                try:
+                    if now > parse_dt(until):
+                        removed += 1
+                        continue
+                except Exception:
+                    pass
+                new_list.append(evt)
+
+            if removed:
+                settings["custom_events"] = new_list
+                save_settings()
+                print(f"[EVENTS] Удалено истёкших: {removed}")
+        except Exception as e:
+            print(f"[EVENTS LOOP] Ошибка: {e}")
+            await asyncio.sleep(60)
+
 # ============ ФОНОВЫЕ ЗАДАЧИ ============
 
 async def vip_expiry_loop(bot_instance: Bot) -> None:
@@ -7803,11 +10794,7 @@ async def vip_expiry_loop(bot_instance: Bot) -> None:
 
 
 async def chat_activity_save_loop() -> None:
-    """
-    Каждые 5 минут сохраняет chat_activity в GitHub,
-    только если были новые сообщения (флаг _pending_chat_save).
-    Это защищает от лимита GitHub API.
-    """
+    """Каждые 5 минут сохраняет chat_activity (только если были изменения)."""
     global _pending_chat_save
     while True:
         try:
@@ -7822,11 +10809,10 @@ async def chat_activity_save_loop() -> None:
 
 
 async def history_save_loop() -> None:
-    """Раз в 5 минут сохраняет историю игроков (если есть изменения)."""
+    """Раз в 5 минут сохраняет историю."""
     while True:
         try:
             await asyncio.sleep(300)
-            # Просто всегда — история обновляется редко
             if user_history:
                 save_history()
         except Exception as e:
@@ -7834,14 +10820,41 @@ async def history_save_loop() -> None:
             await asyncio.sleep(60)
 
 
-# ============ HEALTH CHECK (Render) ============
+async def blocked_expiry_loop() -> None:
+    """Раз в 5 минут снимает истёкшие временные баны."""
+    while True:
+        try:
+            await asyncio.sleep(300)
+            now = now_msk()
+            expired = []
+            for uid, data in list(blocked_users.items()):
+                until = data.get("until")
+                if until:
+                    try:
+                        if now > parse_dt(until):
+                            expired.append(uid)
+                    except Exception:
+                        expired.append(uid)
+
+            for uid in expired:
+                del blocked_users[uid]
+                log_block_action(uid, 0, "unblock", "auto: истёк срок")
+
+            if expired:
+                save_blocked_users()
+                save_block_history()
+                print(f"[BLOCK] Авторазбан: {len(expired)}")
+        except Exception as e:
+            print(f"[BLOCK LOOP] Ошибка: {e}")
+            await asyncio.sleep(60)
+
+# ============ HEALTH CHECK ============
 
 async def health_handler(request: web.Request) -> web.Response:
     return web.Response(text="ok")
 
 
 async def start_health_server() -> None:
-    """Запускает HTTP-сервер на порту Render (чтобы сервис не засыпал)."""
     app = web.Application()
     app.router.add_get("/", health_handler)
     app.router.add_get("/health", health_handler)
@@ -7854,22 +10867,20 @@ async def start_health_server() -> None:
     await site.start()
     print(f"[HEALTH] Сервер слушает порт {port}")
 
-
 # ============ ЗАПУСК ============
 
 bot: Bot = None  # type: ignore
 
 
 async def main() -> None:
-    global bot, bot_username
+    global bot, bot_username, bot_start_time
 
-    # 1. Загружаем данные (GitHub → локально)
+    bot_start_time = now_msk()
+
     load_data()
 
-    # 2. Health-check сервер (для Render)
     await start_health_server()
 
-    # 3. Бот и polling
     bot = Bot(token=TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     me = await bot.get_me()
     bot_username = me.username
@@ -7877,10 +10888,11 @@ async def main() -> None:
     dp = Dispatcher()
     dp.include_router(router)
 
-    # 4. Фоновые задачи
     asyncio.create_task(vip_expiry_loop(bot))
     asyncio.create_task(chat_activity_save_loop())
     asyncio.create_task(history_save_loop())
+    asyncio.create_task(blocked_expiry_loop())
+    asyncio.create_task(events_cleanup_loop())
 
     print(f"[START] @{bot_username}")
     print(f"  Карт: {len(cards_db)}")
@@ -7888,6 +10900,8 @@ async def main() -> None:
     print(f"  Редкостей: {len(get_rarities())}")
     print(f"  VIP: {len(user_vip) + len(user_vip_promos)}")
     print(f"  Чатов: {len(chat_activity)}")
+    print(f"  Забанено: {len(blocked_users)}")
+    print(f"  Ивентов активных: {len(get_active_events())}")
     print(f"  Кулдаун: {get_cooldown()} сек")
     print(f"  GitHub: {GITHUB_REPO or 'локально'}")
     print(f"  QR: {'✅' if QR_AVAILABLE else '❌'}")
@@ -7903,8 +10917,7 @@ async def fallback_callback(callback: CallbackQuery) -> None:
     except Exception:
         pass
 
-
-# ============ TRACK_CHAT (должен быть в КОНЦЕ, после всех хендлеров) ============
+# ============ TRACK_CHAT (в самом конце) ============
 
 @router.message(F.text | F.photo | F.video | F.sticker | F.voice | F.document | F.audio)
 async def track_chat(message: Message) -> None:
@@ -7913,27 +10926,46 @@ async def track_chat(message: Message) -> None:
     if user_id:
         log_activity(user_id)
 
-    # Тех. режим / белый список — молчим для обычных сообщений
-    if not is_whitelisted(user_id):
-        if tech_mode.get("enabled") and message.chat.type == "private":
-            # Раз в 5 минут предупреждаем, чтобы не спамить
-            try:
-                last_warn = last_activity.get(f"tech_{user_id}", 0)
-                if isinstance(last_warn, str):
-                    last_warn = parse_dt(last_warn).timestamp()
-                if not last_warn or (now_msk().timestamp() - last_warn) > 300:
-                    await message.reply(tech_mode.get("message", "🔧 Тех. работы"))
-                    last_activity[f"tech_{user_id}"] = now_msk().timestamp()
-            except Exception:
-                pass
-        return
-
+    # Считаем статистику чатов ВСЕГДА (до whitelist)
     try:
         _track_chat_inner(message)
     except Exception as e:
         print(f"[TRACK] Ошибка: {e}")
-        
-        
+
+    # Бан/тех.режим/whitelist — только для личных предупреждений
+    if not is_whitelisted(user_id):
+        if is_blocked(user_id):
+            # Раз в 5 минут напоминаем о бане
+            try:
+                key = f"block_{user_id}"
+                last_warn = last_activity.get(key, 0)
+                if isinstance(last_warn, str):
+                    last_warn = parse_dt(last_warn).timestamp()
+                if not last_warn or (now_msk().timestamp() - last_warn) > 300:
+                    reason = get_block_reason(user_id)
+                    await message.reply(
+                        f"🚫 <b>Вы заблокированы</b>\n\n"
+                        f"<blockquote>Причина: {escape_html(reason)}</blockquote>",
+                        parse_mode=ParseMode.HTML,
+                    )
+                    last_activity[key] = now_msk().timestamp()
+            except Exception:
+                pass
+        elif tech_mode.get("enabled") and message.chat.type == "private":
+            try:
+                key = f"tech_{user_id}"
+                last_warn = last_activity.get(key, 0)
+                if isinstance(last_warn, str):
+                    last_warn = parse_dt(last_warn).timestamp()
+                if not last_warn or (now_msk().timestamp() - last_warn) > 300:
+                    await message.reply(tech_mode.get("message", "🔧 Тех. работы"))
+                    last_activity[key] = now_msk().timestamp()
+            except Exception:
+                pass
+        return
+
+# ============ ТОЧКА ВХОДА ============
+
 if __name__ == "__main__":
     logging.basicConfig(
         level=logging.INFO,
@@ -7944,12 +10976,11 @@ if __name__ == "__main__":
         asyncio.run(main())
     except (KeyboardInterrupt, SystemExit):
         print("\n[STOP] Бот остановлен.")
-        # Аварийное сохранение
         try:
             save_chat_activity()
             save_history()
             save_vip_promos()
+            save_blocked_users()
+            save_reports()
         except Exception:
             pass
-            
-            
