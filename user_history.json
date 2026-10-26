@@ -57,5 +57,12 @@
       "action": "Продал карту",
       "details": "TAKI CountryBalls x1 (+55)"
     }
+  ],
+  "1889827125": [
+    {
+      "time": "2026-10-26T14:58:12.804424+03:00",
+      "action": "Получил карту",
+      "details": "Mordovia CountryBalls [Обычная]"
+    }
   ]
 }
