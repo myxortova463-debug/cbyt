@@ -1,5 +1,5 @@
 {
-  "cooldown": 5400,
+  "cooldown": 3600,
   "movement_cooldown": 5,
   "vip_cooldown": 2700,
   "vip_price": 15,
