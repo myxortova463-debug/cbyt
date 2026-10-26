@@ -24,7 +24,9 @@
     "Cviz CountryBalls",
     "Dimon CountryBalls"
   ],
-  "5956091492": [],
+  "5956091492": [
+    "BelarusBall CountryBalls"
+  ],
   "8662593482": [
     "Cviz CountryBalls",
     "MR.KYRGYZSTAN CountryBalls",
@@ -193,5 +195,8 @@
   ],
   "8037607948": [
     "Cviz CountryBalls"
+  ],
+  "8349903496": [
+    "ЕгорСССР CountryBalls"
   ]
 }
