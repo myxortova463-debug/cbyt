@@ -103,5 +103,12 @@
       "action": "Получил карту",
       "details": "BelarusBall CountryBalls [Легендарная]"
     }
+  ],
+  "8965373170": [
+    {
+      "time": "2026-10-27T00:15:07.981510+03:00",
+      "action": "Продал карту",
+      "details": "ЕгорСССР CountryBalls x1 (+55)"
+    }
   ]
 }
