@@ -42,8 +42,10 @@
     "cards": [],
     "vip_days": 1,
     "activations": 99999,
-    "used": 0,
-    "used_by": [],
+    "used": 1,
+    "used_by": [
+      8504065900
+    ],
     "youtuber": false,
     "expires_at": null,
     "time_from": null,
