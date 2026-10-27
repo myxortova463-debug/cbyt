@@ -126,7 +126,7 @@
     "next_bonus": "До следующего бонуса: {time}",
     "wrong_user": "съебался с кнопки",
     "profile_header": "🖥️ ПРОФИЛЬ ИГРОКА",
-    "profile_body": "🆔 Айди: {uid}\n📝 Имя: {name}{vip}\n🃏 В коллекции: [{cards}/{total}]\n💎 Опыта: {exp}\n💸 Монеток: {coins}\n⚡ Прокачка: кд {cd_lvl} | монеты {co_lvl} | опыт {ex_lvl}",
+    "profile_body": "🆔 67: {uid}\n📝 67: {name}{vip}\n🃏 67: [{cards}/{total}]\n💎 67: {exp}\n💸 67: {coins}\n⚡ 67: кд {cd_lvl} | монеты {co_lvl} | опыт {ex_lvl}",
     "profile_vip": "\n⭐ VIP: {vip_text}",
     "top_header": "🏆 <b>РЕЙТИНГ ИГРОКОВ</b>",
     "event_banner": "🎉 <b>Активен ивент:</b> {name}\n<i>{desc}</i>\n"
