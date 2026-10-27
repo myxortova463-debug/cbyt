@@ -124,9 +124,9 @@
     "card_cooldown": "🚫 {name}, вы уже получали карточку!\n\n<blockquote>Возвращайтесь через: {time}</blockquote>",
     "next_card": "До следующей карточки: {time}",
     "next_bonus": "До следующего бонуса: {time}",
-    "wrong_user": "нахуй иди",
+    "wrong_user": "съебался с кнопки",
     "profile_header": "🖥️ ПРОФИЛЬ ИГРОКА",
-    "profile_body": "🆔 Айди игрока: {uid}\n📝 Имя игрока: {name}{vip}\n🃏 В коллекции: [{cards}/{total}]\n💎 Опыт: {exp}\n💸 Монеты: {coins}\n⚡ Прокачка игрока: кд {cd_lvl} | монеты {co_lvl} | опыт {ex_lvl}",
+    "profile_body": "🆔 Айди: {uid}\n📝 Имя: {name}{vip}\n🃏 В коллекции: [{cards}/{total}]\n💎 Опыта: {exp}\n💸 Монеток: {coins}\n⚡ Прокачка: кд {cd_lvl} | монеты {co_lvl} | опыт {ex_lvl}",
     "profile_vip": "\n⭐ VIP: {vip_text}",
     "top_header": "🏆 <b>РЕЙТИНГ ИГРОКОВ</b>",
     "event_banner": "🎉 <b>Активен ивент:</b> {name}\n<i>{desc}</i>\n"
