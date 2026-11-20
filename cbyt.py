@@ -10,7 +10,7 @@ CardBot — переписан на pyTelegramBotAPI (telebot).
 import telebot
 from telebot.types import (
     InlineKeyboardMarkup, InlineKeyboardButton, 
-    InputMediaPhoto, LabeledPrice
+    InputMediaPhoto, InputMediaVideo, InputMediaAnimation, LabeledPrice
 )
 import base64
 import io
@@ -25,7 +25,6 @@ import threading
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
-import requests
 from flask import Flask, request as flask_request
 
 try:
@@ -140,6 +139,7 @@ DEFAULT_FEATURES = {
     "bonus": True, "vip": True, "upgrade": True, "trade": True, "promo": True,
     "movement": True, "whitelist": True, "tech_mode": True, "events": True, "reports": True,
     "sell_cards": True, "fines": True,
+    "auction": True,
 }
 
 # ============ ДЕФОЛТНЫЕ ЦЕНЫ АПГРЕЙДА ============
@@ -152,6 +152,7 @@ DEFAULT_UPGRADE_COSTS = {
 # ============ ДЕФОЛТНЫЕ ТЕКСТЫ ============
 def _default_texts() -> dict:
     return {
+        # ---- START / HELP ----
         "start": (
             "👋 <b>Привет геймер!</b>\n"
             "Тут ты можешь получать коллекционные карточки, "
@@ -185,11 +186,13 @@ def _default_texts() -> dict:
             "• /vip — Купить VIP\n"
             "• /upgrade — Прокачка\n"
             "• /trade — Трейд\n"
+            "• /auction — Аукцион\n"
             "• промо #КОД — Активировать промокод\n"
             "• /help — Эта справка\n"
             "</blockquote>\n\n"
             + THICK_LINE
         ),
+        # ---- CARD ----
         "card_caption": "👤 {name}, Вам выпала карточка «{card}»",
         "card_quote": (
             "{emoji} Редкость: {rarity}\n"
@@ -200,7 +203,25 @@ def _default_texts() -> dict:
         "card_dup": "Эта карточка уже есть в коллекции",
         "card_cooldown": "🚫 {name}, вы уже получали карточку!\n\n<blockquote>Возвращайтесь через: {time}</blockquote>",
         "next_card": "До следующей карточки: {time}",
+        "card_no_cards": "⚠️ В базе пока нет карточек!",
+        "card_no_rarity": "⚠️ В настройках нет ни одной редкости!",
+        "card_no_available": "⚠️ Нет доступных карт!",
+        # ---- BONUS ----
         "next_bonus": "До следующего бонуса: {time}",
+        "bonus_header": "🎁 <b>БОНУС</b>",
+        "bonus_sub_msg": (
+            "Чтобы получить бонусную карточку, подпишись:\n\n"
+            "{ch_status} Канал: {channel}\n"
+            "{chat_status} Чат: {chat}\n\n"
+            "🎁 Бонус: <b>+1 карточка</b> вне кулдауна\n"
+            "⏱️ Перезарядка: <b>{cd_text}</b>"
+        ),
+        "bonus_cooldown": (
+            "🚫 <b>Бонус ещё не готов!</b>\n"
+            + THICK_LINE + "\n"
+            "<blockquote>Возвращайтесь через: {time}</blockquote>"
+        ),
+        # ---- PROFILE / TOP ----
         "wrong_user": "Бро, не туда лезешь.",
         "profile_header": "🖥️ ПРОФИЛЬ ИГРОКА",
         "profile_body": (
@@ -213,7 +234,65 @@ def _default_texts() -> dict:
         ),
         "profile_vip": "\n⭐ VIP: {vip_text}",
         "top_header": "🏆 <b>РЕЙТИНГ ИГРОКОВ</b>",
+        "top_empty": "   <i>Пока пусто</i>",
         "event_banner": "🎉 <b>Активен ивент:</b> {name}\n<i>{desc}</i>\n",
+        # ---- INVENTORY ----
+        "inv_empty": (
+            "🎒 <b>ВАШ ИНВЕНТАРЬ</b>\n"
+            + THICK_LINE + "\n"
+            "📭 У вас пока нет карточек.\n\n"
+            "<i>Напишите «карта» или /countryball, чтобы получить первую!</i>"
+        ),
+        "inv_list": (
+            "🎒 <b>ВАШ ИНВЕНТАРЬ</b>\n"
+            + THICK_LINE + "\n"
+            "Нажмите на карточку, чтобы открыть её."
+        ),
+        "inv_card_caption": (
+            "🃏 <b>{card}</b>\n\n"
+            "🎨 Редкость: <b>{rarity}</b>\n"
+            "📦 У вас: <b>{count} шт.</b>\n"
+            "💰 Цена за 1: <b>{price}</b> монет"
+        ),
+        # ---- VIP ----
+        "vip_header": "⭐ VIP СТАТУС",
+        "vip_already": "⭐ <b>У вас уже есть VIP!</b>",
+        "vip_private_only": "⭐ <b>VIP можно купить только в личке с ботом.</b>\nНапишите боту: @{username}",
+        "vip_activated": "⭐ <b>VIP активирован на {days} дней!</b>",
+        # ---- UPGRADE ----
+        "upgrade_header": "⚡ ПРОКАЧКА",
+        "upgrade_max": "🏅 Максимальный уровень!",
+        # ---- TRADE ----
+        "trade_help": (
+            "💱 <b>ТРЕЙД</b>\n"
+            + THICK_LINE + "\n"
+            "<b>💸 Монеты / 💎 Опыт</b>\n\n"
+            "<i>Ответь</i> на сообщение игрока и напиши:\n"
+            "<code>Дать 100 М</code> — 100 монет\n"
+            "<code>Дать 100 О</code> — 100 опыта\n\n"
+            "Или укажи ник:\n"
+            "<code>Дать @username 100 М</code>\n"
+            "<code>Дать @username 100 О</code>\n"
+            + THICK_LINE + "\n"
+            "<b>🃏 Карточки</b>\n"
+            "<i>Ответь</i> на сообщение игрока и напиши:\n"
+            "<code>дать карточку</code>\n"
+            "или\n"
+            "<code>дать карточку @username</code>\n"
+            + THICK_LINE
+        ),
+        # ---- AUCTION ----
+        "auc_header": "🏛 <b>АУКЦИОН</b>",
+        "auc_empty_buy": "📭 Активных лотов нет.",
+        "auc_empty_my": "📭 Вы не выставили ни одной карты.",
+        # ---- MODERATION ----
+        "banned_msg": (
+            "🚫 <b>Вы заблокированы!</b>\n"
+            + THICK_LINE + "\n"
+            "📋 Причина: {reason}{until}"
+        ),
+        "tech_msg_default": "🔧 Бот на технических работах. Заходите позже.",
+        "whitelist_only": "🔒 <b>Бот работает только для участников белого списка.</b>",
     }
 
 # ============ ДЕФОЛТНЫЕ ТЕКСТЫ КНОПОК ============
@@ -258,9 +337,18 @@ def _default_settings() -> dict:
         "custom_events": [],
         "scheduled_events": [],
         "promo_limits": {
-            "max_per_user_per_day": 0,
-        },
-    }
+        "max_per_user_per_day": 0,
+},
+    "qr": {
+        "fill_color": "white",
+        "back_color": "black",
+        "box_size": 10,
+        "border": 2,
+        "size": 500,
+        "logo_percent": 20,
+        "logo_enabled": True,
+    },
+}
 
 DEFAULT_SETTINGS = _default_settings()
 
@@ -371,6 +459,71 @@ def check_state(state: str):
     """Возвращает функцию-фильтр для @bot.message_handler."""
     return lambda message: get_state(message.from_user.id) == state
 
+
+# ============ MIDDLEWARE ДОСТУПА ============
+# Блокировки, тех. режим, белый список — единая точка проверки.
+
+from telebot import SkipHandler
+
+@bot.middleware_handler(update_types=['message'])
+def _access_middleware_msg(bot_instance, message):
+    if not message.from_user:
+        return
+    uid = message.from_user.id
+    if is_admin(uid):
+        return  # создатель и админы проходят всегда
+
+    if is_blocked(uid):
+        data = blocked_users.get(uid, {})
+        reason = data.get("reason") or "без причины"
+        until = data.get("until")
+        until_text = ""
+        if until:
+            try:
+                until_text = f"\n⏰ До: <b>{parse_dt(until).strftime('%d.%m.%Y %H:%M')} МСК</b>"
+            except Exception:
+                pass
+        try:
+            bot_instance.reply_to(
+                message,
+                f"🚫 <b>Вы заблокированы!</b>\n{THICK_LINE}\n"
+                f"📋 Причина: {escape_html(reason)}{until_text}"
+            )
+        except Exception:
+            pass
+        raise SkipHandler()
+
+    if tech_mode.get("enabled") and uid not in whitelist_ids:
+        try:
+            bot_instance.reply_to(message, tech_mode.get("message", "🔧 Тех. работы."))
+        except Exception:
+            pass
+        raise SkipHandler()
+
+    if whitelist_enabled and uid not in whitelist_ids:
+        try:
+            bot_instance.reply_to(message, "🔒 <b>Бот работает только для участников белого списка.</b>")
+        except Exception:
+            pass
+        raise SkipHandler()
+
+
+@bot.middleware_handler(update_types=['callback_query'])
+def _access_middleware_cb(bot_instance, call):
+    uid = call.from_user.id
+    if is_admin(uid):
+        return
+    if is_blocked(uid):
+        bot_instance.answer_callback_query(call.id, "🚫 Вы заблокированы", show_alert=True)
+        raise SkipHandler()
+    if tech_mode.get("enabled") and uid not in whitelist_ids:
+        bot_instance.answer_callback_query(call.id, "🔧 Тех. работы", show_alert=True)
+        raise SkipHandler()
+    if whitelist_enabled and uid not in whitelist_ids:
+        bot_instance.answer_callback_query(call.id, "🔒 Нет доступа", show_alert=True)
+        raise SkipHandler()
+        
+        
 # ============ ГЕТТЕРЫ НАСТРОЕК ============
 
 def get_cooldown() -> int:
@@ -421,6 +574,11 @@ def get_button(key: str, **kwargs) -> str:
             return template
     return template
 
+def get_qr_settings() -> dict:
+    defaults = DEFAULT_SETTINGS["qr"]
+    qr = settings.get("qr", {})
+    return {**defaults, **qr}
+    
 # ============ АПГРЕЙД-ХЕЛПЕРЫ ============
 
 def get_upgrade_bonus(user_id: int, branch: str) -> float:
@@ -820,26 +978,31 @@ def make_custom_qr(text: str, logo_path: str | None = None,
                    size: int | None = None):
     if not QR_AVAILABLE:
         return None
+
+    qr_cfg = get_qr_settings()
     if logo_path is None:
         logo_path = LOGO_FILE
     if logo_percent is None:
-        logo_percent = QR_LOGO_PERCENT
+        logo_percent = int(qr_cfg.get("logo_percent", 20))
     if size is None:
-        size = QR_SIZE
+        size = int(qr_cfg.get("size", 500))
 
     try:
         qr = qrcode.QRCode(
             version=None,
             error_correction=qrcode.constants.ERROR_CORRECT_H,
-            box_size=10,
-            border=2,
+            box_size=int(qr_cfg.get("box_size", 10)),
+            border=int(qr_cfg.get("border", 2)),
         )
         qr.add_data(text)
         qr.make(fit=True)
-        img_qr = qr.make_image(fill_color="white", back_color="black").convert("RGB")
+
+        fill = qr_cfg.get("fill_color", "white")
+        back = qr_cfg.get("back_color", "black")
+        img_qr = qr.make_image(fill_color=fill, back_color=back).convert("RGB")
         img_qr = img_qr.resize((size, size), Image.LANCZOS)
 
-        if os.path.exists(logo_path):
+        if qr_cfg.get("logo_enabled", True) and os.path.exists(logo_path):
             try:
                 logo = Image.open(logo_path).convert("RGBA")
                 logo_size = int(size * (logo_percent / 100))
@@ -850,7 +1013,7 @@ def make_custom_qr(text: str, logo_path: str | None = None,
                 draw = ImageDraw.Draw(img_qr)
                 draw.rectangle(
                     [pos_x - pad, pos_y - pad, pos_x + logo_size + pad, pos_y + logo_size + pad],
-                    fill="black"
+                    fill=back
                 )
                 img_qr.paste(logo, (pos_x, pos_y), logo)
             except Exception as e:
@@ -864,6 +1027,218 @@ def make_custom_qr(text: str, logo_path: str | None = None,
         print(f"[QR] Общая ошибка: {e}")
         return None
 
+
+# ---------- QR-РЕДАКТОР (АДМИН) ----------
+
+QR_COLOR_PRESETS = {
+    "white": "⚪ Белый", "black": "⚫ Чёрный", "red": "🔴 Красный",
+    "green": "🟢 Зелёный", "blue": "🔵 Синий", "yellow": "🟡 Жёлтый",
+    "purple": "🟣 Фиолетовый", "orange": "🟠 Оранжевый",
+    "pink": "🌸 Розовый", "cyan": "🩵 Голубой",
+}
+
+
+def _show_qr_menu(chat_id: int, message_id: int = None):
+    cfg = get_qr_settings()
+    text = (
+        f"🎨 <b>QR-РЕДАКТОР</b>\n{THICK_LINE}\n"
+        f"🎨 Цвет точек: <b>{cfg['fill_color']}</b>\n"
+        f"⬛ Фон: <b>{cfg['back_color']}</b>\n"
+        f"📏 Размер: <b>{cfg['size']}</b> px\n"
+        f"🔲 Box: <b>{cfg['box_size']}</b>\n"
+        f"🔳 Граница: <b>{cfg['border']}</b>\n"
+        f"🖼 Логотип: <b>{'ВКЛ' if cfg['logo_enabled'] else 'ВЫКЛ'}</b> "
+        f"({cfg['logo_percent']}%)\n"
+        f"{THICK_LINE}\n"
+        f"<i>Предпросмотр — кнопка ниже.</i>"
+    )
+    markup = InlineKeyboardMarkup()
+    markup.add(InlineKeyboardButton(text="🎨 Цвет точек", callback_data="adm_qr_fill"))
+    markup.add(InlineKeyboardButton(text="⬛ Цвет фона", callback_data="adm_qr_back"))
+    markup.add(InlineKeyboardButton(text="📏 Размер", callback_data="adm_qr_size"))
+    markup.add(InlineKeyboardButton(text="🔲 Box size", callback_data="adm_qr_box"))
+    markup.add(InlineKeyboardButton(text="🔳 Граница", callback_data="adm_qr_border"))
+    markup.add(InlineKeyboardButton(text="🖼 Логотип (вкл/выкл)", callback_data="adm_qr_logo_toggle"))
+    markup.add(InlineKeyboardButton(text="📐 Размер логотипа", callback_data="adm_qr_logo_pct"))
+    markup.add(InlineKeyboardButton(text="👁 Предпросмотр", callback_data="adm_qr_preview"))
+    markup.add(InlineKeyboardButton(text="🔄 Сброс к дефолту", callback_data="adm_qr_reset"))
+    markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_settings_menu"))
+
+    if message_id:
+        if safe_edit_text(chat_id, message_id, text, markup):
+            return
+    bot.send_message(chat_id, text, reply_markup=markup)
+
+
+@bot.callback_query_handler(func=lambda call: call.data == "adm_qr_menu")
+def adm_qr_menu(call):
+    if not is_admin(call.from_user.id):
+        bot.answer_callback_query(call.id); return
+    bot.answer_callback_query(call.id)
+    _show_qr_menu(call.message.chat.id, call.message.message_id)
+
+
+@bot.callback_query_handler(func=lambda call: call.data in ("adm_qr_fill", "adm_qr_back"))
+def adm_qr_color(call):
+    if not is_admin(call.from_user.id):
+        bot.answer_callback_query(call.id); return
+    bot.answer_callback_query(call.id)
+    mode = "fill" if call.data == "adm_qr_fill" else "back"
+    title = "цвет точек" if mode == "fill" else "цвет фона"
+
+    markup = InlineKeyboardMarkup()
+    row = []
+    for color, label in QR_COLOR_PRESETS.items():
+        row.append(InlineKeyboardButton(
+            text=label, callback_data=f"adm_qr_set_{mode}:{color}"))
+        if len(row) == 2:
+            markup.row(*row); row = []
+    if row:
+        markup.row(*row)
+    markup.add(InlineKeyboardButton(text="✏️ Свой цвет (hex)", callback_data=f"adm_qr_custom:{mode}"))
+    markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_qr_menu"))
+
+    safe_edit_text(call.message.chat.id, call.message.message_id,
+        f"🎨 Выбери {title}:\n{THICK_LINE}", markup)
+
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("adm_qr_set_"))
+def adm_qr_set_color(call):
+    if not is_admin(call.from_user.id):
+        bot.answer_callback_query(call.id); return
+    try:
+        head, color = call.data.split(":", 1)
+        mode = head.rsplit("_", 1)[1]  # "fill" или "back"
+    except Exception:
+        bot.answer_callback_query(call.id, "❌ Ошибка", show_alert=True); return
+
+    qr = settings.setdefault("qr", {})
+    if mode == "fill":
+        qr["fill_color"] = color
+    else:
+        qr["back_color"] = color
+    save_settings()
+    bot.answer_callback_query(call.id, f"✅ {color}")
+    _show_qr_menu(call.message.chat.id, call.message.message_id)
+
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("adm_qr_custom:"))
+def adm_qr_custom(call):
+    if not is_admin(call.from_user.id):
+        bot.answer_callback_query(call.id); return
+    mode = call.data.split(":", 1)[1]
+    bot.answer_callback_query(call.id)
+    set_state(call.from_user.id, "adm_qr_custom", mode=mode)
+    bot.send_message(call.message.chat.id,
+        f"✏️ Введите цвет в формате hex (<code>#FF0000</code>) или название "
+        f"(<code>red</code>, <code>gold</code>...) для {'точек' if mode=='fill' else 'фона'}.\n\n"
+        f"<i>Отмена: /cancel</i>")
+
+
+@bot.message_handler(func=check_state("adm_qr_custom"))
+def adm_qr_custom_handler(message):
+    if not is_admin(message.from_user.id):
+        clear_state(message.from_user.id); return
+    if (message.text or "").strip().lower() == "/cancel":
+        clear_state(message.from_user.id); bot.reply_to(message, "❌ Отменено"); return
+    val = (message.text or "").strip()
+    if not val:
+        bot.reply_to(message, "❌ Введите цвет."); return
+
+    data = get_state_data(message.from_user.id)
+    mode = data.get("mode", "fill")
+    clear_state(message.from_user.id)
+
+    qr = settings.setdefault("qr", {})
+    if mode == "fill":
+        qr["fill_color"] = val
+    else:
+        qr["back_color"] = val
+    save_settings()
+    bot.reply_to(message, f"✅ Цвет установлен: <b>{escape_html(val)}</b>")
+
+
+@bot.callback_query_handler(func=lambda call: call.data in
+    ("adm_qr_size", "adm_qr_box", "adm_qr_border", "adm_qr_logo_pct"))
+def adm_qr_number(call):
+    if not is_admin(call.from_user.id):
+        bot.answer_callback_query(call.id); return
+    bot.answer_callback_query(call.id)
+    prompts = {
+        "adm_qr_size":     ("size", "📏 Введите размер QR в px (100–2000):", "100–2000"),
+        "adm_qr_box":      ("box_size", "🔲 Введите box_size (1–50):", "1–50"),
+        "adm_qr_border":   ("border", "🔳 Введите border (0–10):", "0–10"),
+        "adm_qr_logo_pct": ("logo_percent", "📐 Введите размер логотипа в % от QR (10–40):", "10–40"),
+    }
+    key, prompt, hint = prompts[call.data]
+    set_state(call.from_user.id, "adm_qr_number", key=key)
+    bot.send_message(call.message.chat.id,
+        f"{prompt}\n\n<i>Отмена: /cancel</i>")
+
+
+@bot.message_handler(func=check_state("adm_qr_number"))
+def adm_qr_number_handler(message):
+    if not is_admin(message.from_user.id):
+        clear_state(message.from_user.id); return
+    if (message.text or "").strip().lower() == "/cancel":
+        clear_state(message.from_user.id); bot.reply_to(message, "❌ Отменено"); return
+    try:
+        val = int((message.text or "").strip())
+    except Exception:
+        bot.reply_to(message, "❌ Введите целое число."); return
+
+    data = get_state_data(message.from_user.id)
+    key = data.get("key")
+    clear_state(message.from_user.id)
+
+    ranges = {"size": (100, 2000), "box_size": (1, 50), "border": (0, 10), "logo_percent": (10, 40)}
+    lo, hi = ranges.get(key, (0, 9999))
+    if not (lo <= val <= hi):
+        bot.reply_to(message, f"❌ Диапазон: {lo}–{hi}"); return
+
+    qr = settings.setdefault("qr", {})
+    qr[key] = val
+    save_settings()
+    bot.reply_to(message, f"✅ <b>{key}</b> = {val}")
+
+
+@bot.callback_query_handler(func=lambda call: call.data == "adm_qr_logo_toggle")
+def adm_qr_logo_toggle(call):
+    if not is_admin(call.from_user.id):
+        bot.answer_callback_query(call.id); return
+    qr = settings.setdefault("qr", {})
+    qr["logo_enabled"] = not qr.get("logo_enabled", True)
+    save_settings()
+    bot.answer_callback_query(call.id,
+        "✅ Логотип ВКЛ" if qr["logo_enabled"] else "✅ Логотип ВЫКЛ")
+    _show_qr_menu(call.message.chat.id, call.message.message_id)
+
+
+@bot.callback_query_handler(func=lambda call: call.data == "adm_qr_preview")
+def adm_qr_preview(call):
+    if not is_admin(call.from_user.id):
+        bot.answer_callback_query(call.id); return
+    bot.answer_callback_query(call.id, "Генерирую...")
+    buf = make_custom_qr(f"https://t.me/{bot_username or 'preview'}")
+    if not buf:
+        bot.send_message(call.message.chat.id,
+            "❌ Не удалось сгенерировать QR. Проверь qrcode/pillow.")
+        return
+    bot.send_photo(call.message.chat.id, buf,
+        caption=f"👁 <b>Предпросмотр QR</b>\n{THICK_LINE}\n"
+                f"🎨 {get_qr_settings()['fill_color']} на {get_qr_settings()['back_color']}")
+
+
+@bot.callback_query_handler(func=lambda call: call.data == "adm_qr_reset")
+def adm_qr_reset(call):
+    if not is_admin(call.from_user.id):
+        bot.answer_callback_query(call.id); return
+    settings["qr"] = json.loads(json.dumps(DEFAULT_SETTINGS["qr"]))
+    save_settings()
+    bot.answer_callback_query(call.id, "✅ Сброшено")
+    _show_qr_menu(call.message.chat.id, call.message.message_id)
+    
+    
 # ============ РАБОТА С КАРТАМИ ============
 
 def get_card_rarity(card_name: str) -> str:
@@ -1793,7 +2168,8 @@ def show_inventory_card(chat_id: int, user_id: int, page: int,
         callback_data=f"inv_back:{user_id}:{page}",
     ))
 
-    # Редактируем сообщение с учётом типа медиа
+    # ---- Пытаемся отредактировать текущее сообщение ----
+    edited = False
     if media:
         try:
             if media_type == "photo":
@@ -1802,26 +2178,49 @@ def show_inventory_card(chat_id: int, user_id: int, page: int,
                     media=InputMediaPhoto(media=media, caption=caption, parse_mode="HTML"),
                     reply_markup=markup,
                 )
-                return
-            else:
-                bot.delete_message(chat_id, message_id)
-                send_media_by_type(chat_id, media_type, media, caption, markup)
-                return
-        except Exception:
-            try:
-                bot.delete_message(chat_id, message_id)
-            except Exception:
-                pass
-            send_media_by_type(chat_id, media_type, media, caption, markup)
-            return
+                edited = True
+            elif media_type == "video":
+                bot.edit_message_media(
+                    chat_id=chat_id, message_id=message_id,
+                    media=InputMediaVideo(media=media, caption=caption, parse_mode="HTML"),
+                    reply_markup=markup,
+                )
+                edited = True
+            elif media_type == "animation":
+                bot.edit_message_media(
+                    chat_id=chat_id, message_id=message_id,
+                    media=InputMediaAnimation(media=media, caption=caption, parse_mode="HTML"),
+                    reply_markup=markup,
+                )
+                edited = True
+        except Exception as e:
+            print(f"[INV CARD] edit_message_media failed: {e}")
+    else:
+        # Нет медиа — просто текст
+        if safe_edit_text(chat_id, message_id, caption, markup):
+            edited = True
 
-    # Fallback — текст
-    if not safe_edit_text(chat_id, message_id, caption, markup):
-        try:
-            bot.delete_message(chat_id, message_id)
-        except Exception:
-            pass
-        bot.send_message(chat_id, caption, reply_markup=markup)
+    if edited:
+        return
+
+    # ---- Fallback: удаляем старое, отправляем новое ----
+    try:
+        bot.delete_message(chat_id, message_id)
+    except Exception:
+        pass
+
+    if media:
+        result = send_media_by_type(chat_id, media_type, media, caption, markup)
+        if result:
+            return
+        bot.send_message(
+            chat_id,
+            caption + "\n\n⚠️ <i>Не удалось открыть медиа — возможно, файл устарел или слишком большой.</i>",
+            reply_markup=markup,
+        )
+        return
+
+    bot.send_message(chat_id, caption, reply_markup=markup)
 
 
 # ============ ОБРАБОТЧИКИ ИНВЕНТАРЯ ============
@@ -3046,7 +3445,178 @@ def adm_close(call):
         bot.delete_message(call.message.chat.id, call.message.message_id)
     except Exception:
         pass
+# ============ МОДЕРАЦИЯ: БАН / РАЗБАН ============
 
+def _resolve_target(message) -> tuple[int | None, str]:
+    """Достаёт target_id из reply или из аргументов."""
+    if message.reply_to_message and message.reply_to_message.from_user:
+        t = message.reply_to_message.from_user
+        return t.id, t.first_name or f"ID {t.id}"
+    parts = (message.text or "").split(maxsplit=2)
+    if len(parts) >= 2:
+        arg = parts[1]
+        if arg.lstrip("-").isdigit():
+            try:
+                ch = bot.get_chat(int(arg))
+                return int(arg), ch.first_name or f"ID {arg}"
+            except Exception:
+                return int(arg), f"ID {arg}"
+        if arg.startswith("@"):
+            uid = _find_user_by_username(arg)
+            if uid:
+                try:
+                    ch = bot.get_chat(uid)
+                    return uid, ch.first_name or arg
+                except Exception:
+                    return uid, arg
+    return None, ""
+
+
+@bot.message_handler(commands=['ban'])
+def ban_cmd(message):
+    if not is_admin(message.from_user.id):
+        return
+    target_id, name = _resolve_target(message)
+    if not target_id:
+        bot.reply_to(message,
+            "❌ Укажите ID/@username или ответьте на сообщение.\n"
+            "<code>/ban 123456789 спам</code>")
+        return
+    if is_admin(target_id):
+        bot.reply_to(message, "❌ Нельзя забанить админа.")
+        return
+
+    parts = (message.text or "").split(maxsplit=2)
+    reason = parts[2] if len(parts) >= 3 else "без причины"
+
+    blocked_users[target_id] = {
+        "reason": reason,
+        "until": None,
+        "by": message.from_user.id,
+        "time": now_msk().isoformat(),
+    }
+    save_blocked_users()
+    log_block_action(target_id, message.from_user.id, "ban", reason)
+
+    bot.reply_to(message,
+        f"✅ <b>Забанен</b>\n{THICK_LINE}\n"
+        f"👤 {escape_html(name)} (<code>{target_id}</code>)\n"
+        f"📋 {escape_html(reason)}")
+
+
+@bot.message_handler(commands=['unban'])
+def unban_cmd(message):
+    if not is_admin(message.from_user.id):
+        return
+    target_id, name = _resolve_target(message)
+    if not target_id:
+        bot.reply_to(message, "❌ Укажите ID/@username или ответьте на сообщение.")
+        return
+    if target_id not in blocked_users:
+        bot.reply_to(message, "❌ Пользователь не забанен.")
+        return
+    blocked_users.pop(target_id, None)
+    save_blocked_users()
+    log_block_action(target_id, message.from_user.id, "unban")
+    bot.reply_to(message,
+        f"✅ <b>Разбанен</b>\n👤 {escape_html(name)} (<code>{target_id}</code>)")
+
+
+# ============ АДМИН-МЕНЮ МОДЕРАЦИИ ============
+
+@bot.callback_query_handler(func=lambda call: call.data == "adm_moder_menu")
+def adm_moder_menu(call):
+    if not is_admin(call.from_user.id):
+        bot.answer_callback_query(call.id)
+        return
+    bot.answer_callback_query(call.id)
+
+    open_reports = len([r for r in reports if r.get("status") == "open"])
+    text = (
+        f"🚫 <b>МОДЕРАЦИЯ</b>\n{THICK_LINE}\n"
+        f"🚫 Забанено: <b>{len(blocked_users)}</b>\n"
+        f"📨 Жалоб: <b>{open_reports}</b>\n"
+        f"{THICK_LINE}\n"
+        f"<i>Команды:</i>\n"
+        f"<code>/ban &lt;id&gt; причина</code>\n"
+        f"<code>/unban &lt;id&gt;</code>"
+    )
+    markup = InlineKeyboardMarkup()
+    markup.add(InlineKeyboardButton(text="🚫 Забанить", callback_data="adm_ban_prompt"))
+    markup.add(InlineKeyboardButton(text="✅ Разбанить", callback_data="adm_unban_prompt"))
+    markup.add(InlineKeyboardButton(text="📋 Список банов", callback_data="adm_ban_list:0"))
+    markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_back"))
+    safe_edit_text(call.message.chat.id, call.message.message_id, text, markup)
+
+
+@bot.callback_query_handler(func=lambda call: call.data == "adm_ban_prompt")
+def adm_ban_prompt(call):
+    if not is_admin(call.from_user.id):
+        return
+    bot.answer_callback_query(call.id)
+    set_state(call.from_user.id, "adm_ban_id")
+    bot.send_message(call.message.chat.id,
+        f"🚫 <b>Бан</b>\n{THICK_LINE}\n"
+        f"Отправьте <b>ID</b> игрока, затем причину.\n"
+        f"Формат: <code>123456789 спам</code>\n\n<i>Отмена: /cancel</i>")
+
+
+@bot.message_handler(func=check_state("adm_ban_id"))
+def adm_ban_id(message):
+    if not is_admin(message.from_user.id):
+        clear_state(message.from_user.id); return
+    if (message.text or "").strip().lower() == "/cancel":
+        clear_state(message.from_user.id); bot.reply_to(message, "❌ Отменено"); return
+    parts = (message.text or "").split(maxsplit=1)
+    if not parts or not parts[0].lstrip("-").isdigit():
+        bot.reply_to(message, "❌ Первым аргументом должен быть числовой ID.")
+        return
+    target_id = int(parts[0])
+    reason = parts[1] if len(parts) > 1 else "без причины"
+    if is_admin(target_id):
+        bot.reply_to(message, "❌ Нельзя забанить админа."); return
+    blocked_users[target_id] = {
+        "reason": reason, "until": None,
+        "by": message.from_user.id, "time": now_msk().isoformat(),
+    }
+    save_blocked_users()
+    log_block_action(target_id, message.from_user.id, "ban", reason)
+    clear_state(message.from_user.id)
+    bot.reply_to(message, f"✅ Забанен <code>{target_id}</code>: {escape_html(reason)}")
+
+
+@bot.callback_query_handler(func=lambda call: call.data == "adm_unban_prompt")
+def adm_unban_prompt(call):
+    if not is_admin(call.from_user.id):
+        return
+    bot.answer_callback_query(call.id)
+    if not blocked_users:
+        bot.send_message(call.message.chat.id, "📭 Список банов пуст."); return
+    items = list(blocked_users.items())[:10]
+    markup = InlineKeyboardMarkup()
+    for uid, data in items:
+        reason = (data.get("reason") or "без причины")[:30]
+        markup.add(InlineKeyboardButton(
+            text=f"✅ {uid} — {reason}",
+            callback_data=f"adm_unban_do:{uid}",
+        ))
+    markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_moder_menu"))
+    safe_edit_text(call.message.chat.id, call.message.message_id,
+        f"✅ <b>Выбери кого разбанить</b>\n{THICK_LINE}", markup)
+
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("adm_unban_do:"))
+def adm_unban_do(call):
+    if not is_admin(call.from_user.id):
+        return
+    uid = int(call.data.split(":", 1)[1])
+    blocked_users.pop(uid, None)
+    save_blocked_users()
+    log_block_action(uid, call.from_user.id, "unban")
+    bot.answer_callback_query(call.id, f"✅ Разбанен {uid}", show_alert=True)
+    adm_moder_menu(call)
+    
+    
 # ============ КАРТЫ: МЕНЮ ============
 
 @bot.callback_query_handler(func=lambda call: call.data == "adm_cards_menu")
@@ -7694,72 +8264,62 @@ def wl_clear_confirm(call):
 @bot.callback_query_handler(func=lambda call: call.data == "adm_tech_menu")
 def adm_tech_menu(call):
     if not is_admin(call.from_user.id):
-        bot.answer_callback_query(call.id)
-        return
+        bot.answer_callback_query(call.id); return
     bot.answer_callback_query(call.id)
-
-    if not is_feature_enabled("tech_mode"):
-        bot.send_message(call.message.chat.id, "❌ Механика «Тех. режим» выключена.")
-        return
-
-    status = "ВКЛЮЧЁН" if tech_mode.get("enabled") else "выключен"
-    current_msg = tech_mode.get("message", "—")
-
+    status = "🟢 ВКЛ" if tech_mode.get("enabled") else "🔴 ВЫКЛ"
     text = (
-        f"🔧 <b>ТЕХ. РЕЖИМ</b>\n"
+        f"🔧 <b>ТЕХ. РЕЖИМ</b>\n{THICK_LINE}\n"
+        f"Статус: <b>{status}</b>\n"
+        f"Сообщение:\n<blockquote>{escape_html(tech_mode.get('message', '—'))}</blockquote>\n"
         f"{THICK_LINE}\n"
-        f"🔘 Статус: <b>{status}</b>\n"
-        f"💬 Сообщение:\n"
-        f"<blockquote>{escape_html(current_msg)}</blockquote>\n"
-        f"{THICK_LINE}\n"
-        f"<i>Когда включён — обычные игроки не могут пользоваться ботом.</i>"
+        f"<i>При включении бот доступен только админам и белому списку.</i>"
     )
-
     markup = InlineKeyboardMarkup()
-    markup.add(InlineKeyboardButton(
-        text=f"🔘 Переключить (сейчас: {status})",
-        callback_data="tech_toggle",
-    ))
-    markup.add(InlineKeyboardButton(text="✏️ Изменить текст", callback_data="tech_text"))
+    if tech_mode.get("enabled"):
+        markup.add(InlineKeyboardButton(text="🛑 Выключить", callback_data="adm_tech_toggle"))
+    else:
+        markup.add(InlineKeyboardButton(text="✅ Включить", callback_data="adm_tech_toggle"))
+    markup.add(InlineKeyboardButton(text="✏️ Изменить сообщение", callback_data="adm_tech_setmsg"))
     markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_back"))
-
-    if not safe_edit_text(call.message.chat.id, call.message.message_id, text, markup):
-        bot.send_message(call.message.chat.id, text, reply_markup=markup)
+    safe_edit_text(call.message.chat.id, call.message.message_id, text, markup)
 
 
-@bot.callback_query_handler(func=lambda call: call.data == "tech_toggle")
-def tech_toggle(call):
+@bot.callback_query_handler(func=lambda call: call.data == "adm_tech_toggle")
+def adm_tech_toggle(call):
     if not is_admin(call.from_user.id):
-        bot.answer_callback_query(call.id)
         return
-
-    if not is_feature_enabled("tech_mode"):
-        bot.answer_callback_query(call.id, "❌ Механика выключена", show_alert=True)
-        return
-
     tech_mode["enabled"] = not tech_mode.get("enabled", False)
     save_tech_mode()
-    status = "ВКЛЮЧЁН" if tech_mode["enabled"] else "выключен"
-    bot.answer_callback_query(call.id, f"🔧 Тех. режим {status}", show_alert=True)
+    bot.answer_callback_query(
+        call.id,
+        "✅ Тех. режим включён" if tech_mode["enabled"] else "✅ Тех. режим выключен",
+        show_alert=True,
+    )
     adm_tech_menu(call)
 
 
-@bot.callback_query_handler(func=lambda call: call.data == "tech_text")
-def tech_text(call):
+@bot.callback_query_handler(func=lambda call: call.data == "adm_tech_setmsg")
+def adm_tech_setmsg(call):
     if not is_admin(call.from_user.id):
-        bot.answer_callback_query(call.id)
         return
     bot.answer_callback_query(call.id)
-
-    if not is_feature_enabled("tech_mode"):
-        bot.answer_callback_query(call.id, "❌ Механика выключена", show_alert=True)
-        return
-
-    set_state(call.from_user.id, S.SETTINGS_WAITING_VALUE, setting_key="tech_text")
+    set_state(call.from_user.id, "adm_tech_setmsg")
     bot.send_message(call.message.chat.id,
-        f"✏️ <b>Текст тех. режима</b>\n{THICK_LINE}\n"
-        f"Текущий:\n<blockquote>{escape_html(tech_mode.get('message', ''))}</blockquote>\n\n"
-        f"Введите новый текст:\n\n<i>Отмена: /cancel</i>")
+        f"🔧 Отправьте новое сообщение для тех. режима.\n\n<i>Отмена: /cancel</i>")
+
+
+@bot.message_handler(func=check_state("adm_tech_setmsg"))
+def adm_tech_setmsg_handler(message):
+    if not is_admin(message.from_user.id):
+        clear_state(message.from_user.id); return
+    if (message.text or "").strip().lower() == "/cancel":
+        clear_state(message.from_user.id); bot.reply_to(message, "❌ Отменено"); return
+    if not message.text:
+        bot.reply_to(message, "❌ Отправьте текст."); return
+    tech_mode["message"] = message.text.strip()
+    save_tech_mode()
+    clear_state(message.from_user.id)
+    bot.reply_to(message, "✅ Сообщение обновлено.")
 
 # ============ МЕХАНИКИ (FEATURES) ============
 
@@ -7861,6 +8421,8 @@ def adm_settings_menu(call):
     markup.add(InlineKeyboardButton(text="🔘 Тексты кнопок", callback_data="adm_set_buttons"))
     markup.add(InlineKeyboardButton(text="📥 Экспорт/Импорт текстов", callback_data="adm_texts_export"))
     markup.add(InlineKeyboardButton(text="♻️ Сбросить всё к дефолту", callback_data="adm_set_reset"))
+    markup.add(InlineKeyboardButton(text="🎨 QR-код", callback_data="adm_qr_menu"))
+    markup.add(InlineKeyboardButton(text="📝 Тексты", callback_data="adm_texts_menu"))
     markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_back"))
     
     if not safe_edit_text(call.message.chat.id, call.message.message_id, text, markup):
@@ -9700,6 +10262,534 @@ def events_cleanup_loop():
             print(f"[EVENTS LOOP] Ошибка: {e}")
             time.sleep(60)
 
+
+
+# ============ АУКЦИОН (МАРКЕТПЛЕЙС) ============
+# Игрок выставляет карту по цене, другие покупают.
+# Всё через /auction — меню с 3 кнопками.
+
+AUCTIONS_FILE = "auctions.json"
+AUCTION_LOTS_PER_PAGE = 8
+AUCTION_MY_PER_PAGE = 8
+
+auction_lots: dict = {}
+_auction_counter: int = 1
+
+
+def _load_auctions():
+    global auction_lots, _auction_counter
+    raw = _load_file(AUCTIONS_FILE, {})
+    if isinstance(raw, dict):
+        items = raw.get("items", {})
+        auction_lots = {str(k): v for k, v in items.items()} if isinstance(items, dict) else {}
+        _auction_counter = int(raw.get("counter", 1))
+    else:
+        auction_lots = {}
+        _auction_counter = 1
+
+
+def save_auctions():
+    _save(AUCTIONS_FILE, {"items": auction_lots, "counter": _auction_counter})
+
+
+def _active_lots() -> list:
+    result = [(lid, lot) for lid, lot in auction_lots.items() if lot.get("status") == "active"]
+    result.sort(key=lambda x: x[1].get("created_at", ""))
+    return result
+
+
+def _my_lots(user_id: int) -> list:
+    return [(lid, lot) for lid, lot in _active_lots() if int(lot["seller_id"]) == user_id]
+
+
+def _get_lot(lid: str):
+    lot = auction_lots.get(lid)
+    if not lot or lot.get("status") != "active":
+        return None
+    return lot
+
+
+def _fmt_lot_button(lot: dict) -> str:
+    card = lot["card_name"]
+    rarity = get_card_rarity(card)
+    emoji = (get_rarity(rarity) or {}).get("emoji", "⚪")
+    icon = get_card_media_icon(card)
+    return f"{icon} {emoji} {card} — {int(lot['price']):,}"
+
+
+# ---------- Главное меню ----------
+
+def show_auction_menu(chat_id: int, user_id: int, message_id: int = None, reply_to: int = None):
+    active = _active_lots()
+    my = _my_lots(user_id)
+    text = (
+        f"🏛 <b>АУКЦИОН</b>\n"
+        f"{THICK_LINE}\n"
+        f"🛒 Лотов в продаже: <b>{len(active)}</b>\n"
+        f"📦 Ваших лотов: <b>{len(my)}</b>\n"
+        f"💸 Ваши монеты: <b>{user_coins.get(user_id, 0):,}</b>\n"
+        f"{THICK_LINE}\n"
+        f"<i>Выставляйте карты и покупайте карты других игроков.</i>"
+    )
+    markup = InlineKeyboardMarkup()
+    markup.add(InlineKeyboardButton(text="📤 Выставить карту", callback_data=f"auc_sell:{user_id}:0"))
+    markup.add(InlineKeyboardButton(text="🛒 Купить карту", callback_data=f"auc_buy:{user_id}:0"))
+    markup.add(InlineKeyboardButton(text=f"📦 Мои карты ({len(my)})", callback_data=f"auc_my:{user_id}:0"))
+    markup.add(InlineKeyboardButton(text="❌ Закрыть", callback_data=f"auc_close:{user_id}"))
+
+    if message_id:
+        if safe_edit_text(chat_id, message_id, text, markup):
+            return
+    bot.send_message(chat_id, text, reply_markup=markup, reply_to_message_id=reply_to)
+
+
+@bot.message_handler(commands=['auction', 'auc', 'аукцион'])
+@bot.message_handler(func=lambda m: m.text and m.text.lower() in {"аукцион", "аукционы", "лоты", "аук"})
+def auction_cmd(message):
+    if not is_feature_enabled("auction", message.from_user.id):
+        return
+    log_activity(message.from_user.id)
+    show_auction_menu(message.chat.id, message.from_user.id, reply_to=message.message_id)
+
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("auc_close:"))
+def auc_close(call):
+    try: owner_id = int(call.data.split(":", 1)[1])
+    except Exception: bot.answer_callback_query(call.id); return
+    if call.from_user.id != owner_id:
+        bot.answer_callback_query(call.id, get_text("wrong_user"), show_alert=True); return
+    bot.answer_callback_query(call.id, "Закрыто")
+    try: bot.delete_message(call.message.chat.id, call.message.message_id)
+    except Exception: pass
+
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("auc_menu:"))
+def auc_menu_back(call):
+    try: owner_id = int(call.data.split(":", 1)[1])
+    except Exception: bot.answer_callback_query(call.id); return
+    if call.from_user.id != owner_id:
+        bot.answer_callback_query(call.id, get_text("wrong_user"), show_alert=True); return
+    bot.answer_callback_query(call.id)
+    show_auction_menu(call.message.chat.id, owner_id, message_id=call.message.message_id)
+
+
+@bot.callback_query_handler(func=lambda call: call.data == "auc_noop")
+def auc_noop(call):
+    bot.answer_callback_query(call.id)
+
+
+# ---------- 📤 Выставить карту ----------
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("auc_sell:"))
+def auc_sell_list(call):
+    try:
+        _, owner_str, page_str = call.data.split(":")
+        owner_id = int(owner_str); page = int(page_str)
+    except Exception: bot.answer_callback_query(call.id); return
+    if call.from_user.id != owner_id:
+        bot.answer_callback_query(call.id, get_text("wrong_user"), show_alert=True); return
+    if not is_feature_enabled("auction", owner_id):
+        bot.answer_callback_query(call.id, "❌ Аукцион отключён", show_alert=True); return
+    bot.answer_callback_query(call.id)
+
+    sorted_cards = _sorted_inventory_cards(owner_id)
+    if not sorted_cards:
+        text = f"📤 <b>ВЫСТАВИТЬ КАРТУ</b>\n{THICK_LINE}\n📭 У вас нет карт в инвентаре."
+        markup = InlineKeyboardMarkup()
+        markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data=f"auc_menu:{owner_id}"))
+        if not safe_edit_text(call.message.chat.id, call.message.message_id, text, markup):
+            bot.send_message(call.message.chat.id, text, reply_markup=markup)
+        return
+
+    counts = _inventory_counts(owner_id)
+    total = len(sorted_cards)
+    total_pages = max(1, (total + AUCTION_LOTS_PER_PAGE - 1) // AUCTION_LOTS_PER_PAGE)
+    page = max(0, min(page, total_pages - 1))
+    start = page * AUCTION_LOTS_PER_PAGE
+    page_items = sorted_cards[start:start + AUCTION_LOTS_PER_PAGE]
+
+    markup = InlineKeyboardMarkup()
+    for i, card in enumerate(page_items):
+        c = counts.get(card, 0)
+        rarity = get_card_rarity(card)
+        emoji = (get_rarity(rarity) or {}).get("emoji", "⚪")
+        icon = get_card_media_icon(card)
+        global_idx = start + i
+        markup.add(InlineKeyboardButton(
+            text=f"{icon} {emoji} {card} — {c} шт.",
+            callback_data=f"auc_sell_pick:{owner_id}:{global_idx}",
+        ))
+
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton(text="◀️", callback_data=f"auc_sell:{owner_id}:{page-1}"))
+    nav.append(InlineKeyboardButton(text=f"{page+1}/{total_pages}", callback_data="auc_noop"))
+    if page < total_pages - 1:
+        nav.append(InlineKeyboardButton(text="▶️", callback_data=f"auc_sell:{owner_id}:{page+1}"))
+    if nav:
+        markup.row(*nav)
+    markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data=f"auc_menu:{owner_id}"))
+
+    text = f"📤 <b>ВЫСТАВИТЬ КАРТУ</b>\n{THICK_LINE}\nВыберите карту для продажи:"
+    if not safe_edit_text(call.message.chat.id, call.message.message_id, text, markup):
+        bot.send_message(call.message.chat.id, text, reply_markup=markup)
+
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("auc_sell_pick:"))
+def auc_sell_pick(call):
+    try:
+        _, owner_str, idx_str = call.data.split(":")
+        owner_id = int(owner_str); idx = int(idx_str)
+    except Exception: bot.answer_callback_query(call.id); return
+    if call.from_user.id != owner_id:
+        bot.answer_callback_query(call.id, get_text("wrong_user"), show_alert=True); return
+
+    sorted_cards = _sorted_inventory_cards(owner_id)
+    if idx < 0 or idx >= len(sorted_cards):
+        bot.answer_callback_query(call.id, "❌ Карта не найдена", show_alert=True); return
+    card_name = sorted_cards[idx]
+    if card_name not in user_cards.get(owner_id, []):
+        bot.answer_callback_query(call.id, "❌ Карта не найдена", show_alert=True); return
+
+    for lot in auction_lots.values():
+        if (lot.get("status") == "active"
+                and int(lot["seller_id"]) == owner_id
+                and lot["card_name"] == card_name):
+            bot.answer_callback_query(call.id, "❌ Эта карта уже выставлена", show_alert=True)
+            return
+
+    bot.answer_callback_query(call.id)
+    set_state(owner_id, "auc_set_price", card_name=card_name, global_idx=idx)
+    bot.send_message(call.message.chat.id,
+        f"📤 <b>Выставление карты</b>\n{THICK_LINE}\n"
+        f"🃏 <b>{escape_html(card_name)}</b>\n\n"
+        f"Введите <b>цену</b> в монетах (1–10 000 000):\n\n<i>Отмена: /cancel</i>")
+
+
+@bot.message_handler(func=check_state("auc_set_price"))
+def auc_set_price(message):
+    uid = message.from_user.id
+    if (message.text or "").strip().lower() == "/cancel":
+        clear_state(uid); bot.reply_to(message, "❌ Отменено"); return
+    try:
+        price = int((message.text or "").strip())
+        if not 1 <= price <= 10_000_000: raise ValueError
+    except Exception:
+        bot.reply_to(message, "❌ Введите целое число от 1 до 10 000 000."); return
+
+    data = get_state_data(uid)
+    card_name = data.get("card_name")
+    clear_state(uid)
+
+    if not card_name or card_name not in user_cards.get(uid, []):
+        bot.reply_to(message, "❌ Карта отсутствует."); return
+
+    for lot in auction_lots.values():
+        if (lot.get("status") == "active"
+                and int(lot["seller_id"]) == uid
+                and lot["card_name"] == card_name):
+            bot.reply_to(message, "❌ Эта карта уже выставлена."); return
+
+    global _auction_counter
+    user_cards[uid].remove(card_name)
+    save_user_cards()
+
+    lid = str(_auction_counter); _auction_counter += 1
+    auction_lots[lid] = {
+        "card_name": card_name,
+        "seller_id": uid,
+        "seller_name": message.from_user.first_name or f"ID {uid}",
+        "price": price,
+        "created_at": now_msk().isoformat(),
+        "status": "active",
+    }
+    save_auctions()
+    log_action(uid, "Выставил на аукцион", f"{card_name} за {price}")
+
+    bot.reply_to(message,
+        f"✅ <b>Лот выставлен!</b>\n{THICK_LINE}\n"
+        f"🃏 <b>{escape_html(card_name)}</b>\n"
+        f"💰 Цена: <b>{price:,}</b>")
+
+
+# ---------- 🛒 Купить карту ----------
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("auc_buy:"))
+def auc_buy_list(call):
+    try:
+        _, owner_str, page_str = call.data.split(":")
+        owner_id = int(owner_str); page = int(page_str)
+    except Exception: bot.answer_callback_query(call.id); return
+    if call.from_user.id != owner_id:
+        bot.answer_callback_query(call.id, get_text("wrong_user"), show_alert=True); return
+    if not is_feature_enabled("auction", owner_id):
+        bot.answer_callback_query(call.id, "❌ Аукцион отключён", show_alert=True); return
+    bot.answer_callback_query(call.id)
+
+    lots = [(lid, lot) for lid, lot in _active_lots() if int(lot["seller_id"]) != owner_id]
+
+    if not lots:
+        text = f"🛒 <b>КУПИТЬ КАРТУ</b>\n{THICK_LINE}\n📭 Активных лотов нет."
+        markup = InlineKeyboardMarkup()
+        markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data=f"auc_menu:{owner_id}"))
+        if not safe_edit_text(call.message.chat.id, call.message.message_id, text, markup):
+            bot.send_message(call.message.chat.id, text, reply_markup=markup)
+        return
+
+    total = len(lots)
+    total_pages = max(1, (total + AUCTION_LOTS_PER_PAGE - 1) // AUCTION_LOTS_PER_PAGE)
+    page = max(0, min(page, total_pages - 1))
+    start = page * AUCTION_LOTS_PER_PAGE
+    page_items = lots[start:start + AUCTION_LOTS_PER_PAGE]
+
+    markup = InlineKeyboardMarkup()
+    for lid, lot in page_items:
+        markup.add(InlineKeyboardButton(
+            text=_fmt_lot_button(lot),
+            callback_data=f"auc_buy_view:{owner_id}:{lid}:{page}",
+        ))
+
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton(text="◀️", callback_data=f"auc_buy:{owner_id}:{page-1}"))
+    nav.append(InlineKeyboardButton(text=f"{page+1}/{total_pages}", callback_data="auc_noop"))
+    if page < total_pages - 1:
+        nav.append(InlineKeyboardButton(text="▶️", callback_data=f"auc_buy:{owner_id}:{page+1}"))
+    if nav:
+        markup.row(*nav)
+    markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data=f"auc_menu:{owner_id}"))
+
+    text = (
+        f"🛒 <b>КУПИТЬ КАРТУ</b>\n{THICK_LINE}\n"
+        f"📦 Лотов: <b>{total}</b>\n"
+        f"💸 Ваши монеты: <b>{user_coins.get(owner_id, 0):,}</b>\n"
+        f"Нажмите на лот:"
+    )
+    if not safe_edit_text(call.message.chat.id, call.message.message_id, text, markup):
+        bot.send_message(call.message.chat.id, text, reply_markup=markup)
+
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("auc_buy_view:"))
+def auc_buy_view(call):
+    try:
+        _, owner_str, lid, page_str = call.data.split(":")
+        owner_id = int(owner_str); page = int(page_str)
+    except Exception: bot.answer_callback_query(call.id); return
+    if call.from_user.id != owner_id:
+        bot.answer_callback_query(call.id, get_text("wrong_user"), show_alert=True); return
+
+    lot = _get_lot(lid)
+    if not lot:
+        bot.answer_callback_query(call.id, "❌ Лот больше неактивен", show_alert=True); return
+    if int(lot["seller_id"]) == owner_id:
+        bot.answer_callback_query(call.id, "❌ Это ваш лот", show_alert=True); return
+    bot.answer_callback_query(call.id)
+
+    card = lot["card_name"]
+    rarity = get_card_rarity(card)
+    emoji = (get_rarity(rarity) or {}).get("emoji", "⚪")
+    price = int(lot["price"])
+    balance = user_coins.get(owner_id, 0)
+
+    try:
+        ch = bot.get_chat(int(lot["seller_id"]))
+        seller_name = ch.first_name or f"ID {lot['seller_id']}"
+    except Exception:
+        seller_name = lot.get("seller_name") or f"ID {lot['seller_id']}"
+
+    text = (
+        f"🏛 <b>ЛОТ #{lid}</b>\n{THICK_LINE}\n"
+        f"🃏 <b>{escape_html(card)}</b>\n"
+        f"🎨 Редкость: <b>{emoji} {rarity}</b>\n"
+        f"👤 Продавец: <b>{escape_html(seller_name)}</b>\n"
+        f"{THICK_LINE}\n"
+        f"💰 Цена: <b>{price:,}</b>\n"
+        f"💸 У вас: <b>{balance:,}</b>\n"
+        f"{THICK_LINE}"
+    )
+    markup = InlineKeyboardMarkup()
+    if balance >= price:
+        markup.add(InlineKeyboardButton(
+            text=f"✅ Купить за {price:,}",
+            callback_data=f"auc_buy_confirm:{owner_id}:{lid}:{page}",
+        ))
+    else:
+        markup.add(InlineKeyboardButton(text="❌ Недостаточно монет", callback_data="auc_noop"))
+    markup.add(InlineKeyboardButton(text="🔙 К списку", callback_data=f"auc_buy:{owner_id}:{page}"))
+
+    if not safe_edit_text(call.message.chat.id, call.message.message_id, text, markup):
+        bot.send_message(call.message.chat.id, text, reply_markup=markup)
+
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("auc_buy_confirm:"))
+def auc_buy_confirm(call):
+    try:
+        _, owner_str, lid, page_str = call.data.split(":")
+        owner_id = int(owner_str); page = int(page_str)
+    except Exception: bot.answer_callback_query(call.id); return
+    if call.from_user.id != owner_id:
+        bot.answer_callback_query(call.id, get_text("wrong_user"), show_alert=True); return
+
+    lot = _get_lot(lid)
+    if not lot:
+        bot.answer_callback_query(call.id, "❌ Лот больше неактивен", show_alert=True); return
+    seller_id = int(lot["seller_id"])
+    if seller_id == owner_id:
+        bot.answer_callback_query(call.id, "❌ Это ваш лот", show_alert=True); return
+
+    price = int(lot["price"])
+    balance = user_coins.get(owner_id, 0)
+    if balance < price:
+        bot.answer_callback_query(call.id, f"❌ Нужно {price:,} монет", show_alert=True); return
+
+    card = lot["card_name"]
+
+    user_coins[owner_id] = balance - price
+    user_coins[seller_id] = user_coins.get(seller_id, 0) + price
+    user_cards.setdefault(owner_id, []).append(card)
+    lot["status"] = "sold"
+    lot["buyer_id"] = owner_id
+    lot["sold_at"] = now_msk().isoformat()
+
+    save_coins(); save_user_cards(); save_auctions()
+    log_action(owner_id, "Купил на аукционе", f"{card} за {price}")
+    log_action(seller_id, "Продал на аукционе", f"{card} за {price}")
+
+    bot.answer_callback_query(call.id, f"✅ Куплено за {price:,}", show_alert=True)
+
+    try:
+        bot.send_message(seller_id,
+            f"✅ <b>Вашу карту купили!</b>\n{THICK_LINE}\n"
+            f"🃏 <b>{escape_html(card)}</b>\n"
+            f"💰 Получено: <b>{price:,}</b>")
+    except Exception:
+        pass
+
+    new_text = (
+        f"✅ <b>Покупка успешна!</b>\n{THICK_LINE}\n"
+        f"🃏 <b>{escape_html(card)}</b>\n"
+        f"💰 Оплачено: <b>{price:,}</b>\n"
+        f"{THICK_LINE}\n"
+        f"Карта добавлена в инвентарь."
+    )
+    markup = InlineKeyboardMarkup()
+    markup.add(InlineKeyboardButton(text="🔙 К списку лотов", callback_data=f"auc_buy:{owner_id}:{page}"))
+    if not safe_edit_text(call.message.chat.id, call.message.message_id, new_text, markup):
+        bot.send_message(call.message.chat.id, new_text, reply_markup=markup)
+
+
+# ---------- 📦 Мои карты ----------
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("auc_my:"))
+def auc_my_list(call):
+    try:
+        _, owner_str, page_str = call.data.split(":")
+        owner_id = int(owner_str); page = int(page_str)
+    except Exception: bot.answer_callback_query(call.id); return
+    if call.from_user.id != owner_id:
+        bot.answer_callback_query(call.id, get_text("wrong_user"), show_alert=True); return
+    bot.answer_callback_query(call.id)
+
+    lots = _my_lots(owner_id)
+    if not lots:
+        text = f"📦 <b>МОИ ЛОТЫ</b>\n{THICK_LINE}\n📭 Вы не выставили ни одной карты."
+        markup = InlineKeyboardMarkup()
+        markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data=f"auc_menu:{owner_id}"))
+        if not safe_edit_text(call.message.chat.id, call.message.message_id, text, markup):
+            bot.send_message(call.message.chat.id, text, reply_markup=markup)
+        return
+
+    total = len(lots)
+    total_pages = max(1, (total + AUCTION_MY_PER_PAGE - 1) // AUCTION_MY_PER_PAGE)
+    page = max(0, min(page, total_pages - 1))
+    start = page * AUCTION_MY_PER_PAGE
+    page_items = lots[start:start + AUCTION_MY_PER_PAGE]
+
+    markup = InlineKeyboardMarkup()
+    for lid, lot in page_items:
+        markup.add(InlineKeyboardButton(
+            text=_fmt_lot_button(lot),
+            callback_data=f"auc_my_view:{owner_id}:{lid}:{page}",
+        ))
+
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton(text="◀️", callback_data=f"auc_my:{owner_id}:{page-1}"))
+    nav.append(InlineKeyboardButton(text=f"{page+1}/{total_pages}", callback_data="auc_noop"))
+    if page < total_pages - 1:
+        nav.append(InlineKeyboardButton(text="▶️", callback_data=f"auc_my:{owner_id}:{page+1}"))
+    if nav:
+        markup.row(*nav)
+    markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data=f"auc_menu:{owner_id}"))
+
+    text = f"📦 <b>МОИ ЛОТЫ ({total})</b>\n{THICK_LINE}\nНажмите на лот для управления:"
+    if not safe_edit_text(call.message.chat.id, call.message.message_id, text, markup):
+        bot.send_message(call.message.chat.id, text, reply_markup=markup)
+
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("auc_my_view:"))
+def auc_my_view(call):
+    try:
+        _, owner_str, lid, page_str = call.data.split(":")
+        owner_id = int(owner_str); page = int(page_str)
+    except Exception: bot.answer_callback_query(call.id); return
+    if call.from_user.id != owner_id:
+        bot.answer_callback_query(call.id, get_text("wrong_user"), show_alert=True); return
+
+    lot = _get_lot(lid)
+    if not lot:
+        bot.answer_callback_query(call.id, "❌ Лот неактивен", show_alert=True); return
+    if int(lot["seller_id"]) != owner_id:
+        bot.answer_callback_query(call.id, "❌ Это не ваш лот", show_alert=True); return
+    bot.answer_callback_query(call.id)
+
+    card = lot["card_name"]
+    rarity = get_card_rarity(card)
+    emoji = (get_rarity(rarity) or {}).get("emoji", "⚪")
+    price = int(lot["price"])
+
+    text = (
+        f"📦 <b>ЛОТ #{lid}</b>\n{THICK_LINE}\n"
+        f"🃏 <b>{escape_html(card)}</b>\n"
+        f"🎨 Редкость: <b>{emoji} {rarity}</b>\n"
+        f"💰 Цена: <b>{price:,}</b>\n"
+        f"{THICK_LINE}"
+    )
+    markup = InlineKeyboardMarkup()
+    markup.add(InlineKeyboardButton(
+        text="🗑 Снять с продажи",
+        callback_data=f"auc_my_cancel:{owner_id}:{lid}:{page}",
+    ))
+    markup.add(InlineKeyboardButton(text="🔙 К списку", callback_data=f"auc_my:{owner_id}:{page}"))
+
+    if not safe_edit_text(call.message.chat.id, call.message.message_id, text, markup):
+        bot.send_message(call.message.chat.id, text, reply_markup=markup)
+
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("auc_my_cancel:"))
+def auc_my_cancel(call):
+    try:
+        _, owner_str, lid, page_str = call.data.split(":")
+        owner_id = int(owner_str); page = int(page_str)
+    except Exception: bot.answer_callback_query(call.id); return
+    if call.from_user.id != owner_id:
+        bot.answer_callback_query(call.id, get_text("wrong_user"), show_alert=True); return
+
+    lot = _get_lot(lid)
+    if not lot:
+        bot.answer_callback_query(call.id, "❌ Лот неактивен", show_alert=True); return
+    if int(lot["seller_id"]) != owner_id:
+        bot.answer_callback_query(call.id, "❌ Это не ваш лот", show_alert=True); return
+
+    card = lot["card_name"]
+    user_cards.setdefault(owner_id, []).append(card)
+    lot["status"] = "cancelled"
+    lot["cancelled_at"] = now_msk().isoformat()
+    save_user_cards(); save_auctions()
+    log_action(owner_id, "Снял с аукциона", card)
+
+    bot.answer_callback_query(call.id, "✅ Лот снят, карта возвращена", show_alert=True)
+    auc_my_list(call)
 # ============ HEALTH CHECK СЕРВЕР (FLASK) ============
 
 from flask import Flask, request as flask_request
@@ -9789,7 +10879,7 @@ def main():
     # Загрузка данных
     print("[START] Загрузка данных...")
     load_data()
-
+    _load_auctions()
     # Получаем username бота
     try:
         me = bot.get_me()
