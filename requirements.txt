@@ -1,5 +1,5 @@
-aiogram
+pyTelegramBotAPI
 qrcode
 pillow
-aiohttp
 requests
+flask
