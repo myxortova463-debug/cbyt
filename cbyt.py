@@ -12,6 +12,7 @@ from telebot.types import (
     InlineKeyboardMarkup, InlineKeyboardButton, 
     InputMediaPhoto, InputMediaVideo, InputMediaAnimation, LabeledPrice
 )
+import requests
 import base64
 import io
 import json
