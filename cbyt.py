@@ -496,21 +496,21 @@ def _access_middleware_msg(bot_instance, message):
             )
         except Exception:
             pass
-        raise SkipHandler()
+        return SkipHandler()
 
     if tech_mode.get("enabled") and uid not in whitelist_ids:
         try:
             bot_instance.reply_to(message, tech_mode.get("message", "🔧 Тех. работы."))
         except Exception:
             pass
-        raise SkipHandler()
+        return SkipHandler()
 
     if whitelist_enabled and uid not in whitelist_ids:
         try:
             bot_instance.reply_to(message, "🔒 <b>Бот работает только для участников белого списка.</b>")
         except Exception:
             pass
-        raise SkipHandler()
+        return SkipHandler()
 
 
 @bot.middleware_handler(update_types=['callback_query'])
@@ -520,13 +520,13 @@ def _access_middleware_cb(bot_instance, call):
         return
     if is_blocked(uid):
         bot_instance.answer_callback_query(call.id, "🚫 Вы заблокированы", show_alert=True)
-        raise SkipHandler()
+        return SkipHandler()
     if tech_mode.get("enabled") and uid not in whitelist_ids:
         bot_instance.answer_callback_query(call.id, "🔧 Тех. работы", show_alert=True)
-        raise SkipHandler()
+        return SkipHandler()
     if whitelist_enabled and uid not in whitelist_ids:
         bot_instance.answer_callback_query(call.id, "🔒 Нет доступа", show_alert=True)
-        raise SkipHandler()
+        return SkipHandler()
         
         
 # ============ ГЕТТЕРЫ НАСТРОЕК ============
