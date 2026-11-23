@@ -38,7 +38,7 @@ except ImportError:
 
 # ============ КОНФИГ ============
 
-TOKEN = "8820754095:AAGv2Cob8C6Rjej5-UCNbKgxQqEMJTMwtlc"
+TOKEN = "8820754095:AAGom4_VqQUyUwrahW6FdQVMq2CWTAUUB-M"
 MSK = timezone(timedelta(hours=3))
 CREATOR_ID = 5956091492
 
