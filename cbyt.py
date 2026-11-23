@@ -42,6 +42,10 @@ TOKEN = "8820754095:AAGv2Cob8C6Rjej5-UCNbKgxQqEMJTMwtlc"
 MSK = timezone(timedelta(hours=3))
 CREATOR_ID = 5956091492
 
+from telebot import apihelper
+
+apihelper.ENABLE_MIDDLEWARE = True
+
 bot = telebot.TeleBot(TOKEN, parse_mode="HTML")
 bot_username = ""
 
