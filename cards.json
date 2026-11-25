@@ -74,5 +74,13 @@
   "RUS ANIMATION": {
     "rarity": "Эпическая",
     "photo": "AgACAgIAAyEFAAT7qT64AAPNat8St-Pb4jGHocnGzmmVt-7YFn4AAogfaxsq5vhKtcnR-Zx-PQ8BAAMCAAN5AAM9BA"
+  },
+  "Эдвард": {
+    "rarity": "Легендарная",
+    "photo": "AgACAgIAAyEFAAT7qT64AAIE-GsGqBd-E5hkxclYZSzxhL3ApJdNAALCKWsbNJ8xS1pmOImWPQXSAQADAgADeQADPQQ",
+    "media_type": "photo",
+    "media": "",
+    "hidden": false,
+    "available_until": null
   }
 }
