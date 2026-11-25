@@ -102,5 +102,13 @@
     "media": "",
     "hidden": false,
     "available_until": null
+  },
+  "Ванька": {
+    "rarity": "Обычная",
+    "photo": "AgACAgIAAyEFAAT7qT64AAIF1msHUDvhS4KlBcLEYs8QWrD-lt0-AALEI2sbIUHxS8Offf2BNgTtAQADAgADeQADPQQ",
+    "media_type": "photo",
+    "media": "",
+    "hidden": false,
+    "available_until": null
   }
 }
