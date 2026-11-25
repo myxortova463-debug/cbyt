@@ -250,5 +250,16 @@
     "hourly": {
       "13": 4
     }
+  },
+  "-1004472422852": {
+    "title": "База Terr❄️rBall🇦🇲 чатик",
+    "type": "supergroup",
+    "messages": 1,
+    "users": [
+      "8740135543"
+    ],
+    "hourly": {
+      "17": 1
+    }
   }
 }
