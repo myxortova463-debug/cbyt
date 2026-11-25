@@ -94,5 +94,13 @@
     "media": "",
     "hidden": false,
     "available_until": null
+  },
+  "Rashka-222": {
+    "rarity": "Эпическая",
+    "photo": "AgACAgIAAyEFAAT7qT64AAIE_GsGqBeCRIt-1BZj28W6O8nByyY_AALpKWsbNJ8xS4ZY6hXXgLqwAQADAgADeQADPQQ",
+    "media_type": "photo",
+    "media": "",
+    "hidden": false,
+    "available_until": null
   }
 }
