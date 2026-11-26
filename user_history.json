@@ -185,5 +185,17 @@
       "action": "Получил карту",
       "details": "TAKI CountryBalls [Редкая]"
     }
+  ],
+  "8296582594": [
+    {
+      "time": "2026-11-26T19:36:44.005132+03:00",
+      "action": "Получил карту",
+      "details": "Dimon CountryBalls [Обычная]"
+    },
+    {
+      "time": "2026-11-26T19:37:08.837004+03:00",
+      "action": "Получил карту",
+      "details": "Ussuriysky CountryBalls [Обычная]"
+    }
   ]
 }
