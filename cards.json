@@ -134,5 +134,13 @@
     "media": "",
     "hidden": false,
     "available_until": null
+  },
+  "Бразильский Пеле": {
+    "rarity": "Обычная",
+    "photo": "AgACAgIAAyEFAAT7qT64AAIGBGshmDYXNlZv-NZmSiWmV0JqEmS4AALPIWsbWQLAS0-w7ovFubQUAQADAgADdwADPQQ",
+    "media_type": "photo",
+    "media": "",
+    "hidden": false,
+    "available_until": null
   }
 }
