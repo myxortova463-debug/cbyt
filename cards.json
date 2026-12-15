@@ -158,5 +158,13 @@
     "media": "",
     "hidden": false,
     "available_until": null
+  },
+  "Бана": {
+    "rarity": "Редкая",
+    "photo": "AgACAgIAAyEFAAT7qT64AAIGFmshmRoPKki6EPxUgwPa3apKfx9QAALQKWsbNJ8xS5BtvsQWrwFVAQADAgADeQADPQQ",
+    "media_type": "photo",
+    "media": "",
+    "hidden": false,
+    "available_until": null
   }
 }
