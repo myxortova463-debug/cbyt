@@ -190,5 +190,13 @@
     "media": "",
     "hidden": false,
     "available_until": null
+  },
+  "Fanya CountryBalls": {
+    "rarity": "Мифическая",
+    "photo": "AgACAgIAAyEFAAT7qT64AAIGN2shncvdbl_6QSVFmrtC6HN-STwuAALuKWsbNJ8xS_Y8wYHQ0qM6AQADAgADeQADPQQ",
+    "media_type": "photo",
+    "media": "",
+    "hidden": false,
+    "available_until": null
   }
 }
