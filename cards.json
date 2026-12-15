@@ -182,5 +182,13 @@
     "media": "",
     "hidden": false,
     "available_until": null
+  },
+  "TerrorBall": {
+    "rarity": "Обычная",
+    "photo": "AgACAgIAAyEFAAT7qT64AAIGM2shnSwkpRnFKYYxLOzT1G6mdGR0AAJmImsbdAwRS9pVyVQODIScAQADAgADeQADPQQ",
+    "media_type": "photo",
+    "media": "",
+    "hidden": false,
+    "available_until": null
   }
 }
