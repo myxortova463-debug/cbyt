@@ -166,5 +166,13 @@
     "media": "",
     "hidden": false,
     "available_until": null
+  },
+  "Семелия CountryBalls": {
+    "rarity": "Обычная",
+    "photo": "AgACAgIAAyEFAAT7qT64AAIGJWshmYkNQlX2OIAj6KmQwY7KiiVIAAK_KWsbNJ8xS9SyQGeJ3gQ-AQADAgADeQADPQQ",
+    "media_type": "photo",
+    "media": "",
+    "hidden": false,
+    "available_until": null
   }
 }
