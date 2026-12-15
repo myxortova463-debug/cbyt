@@ -110,5 +110,13 @@
     "media": "",
     "hidden": false,
     "available_until": null
+  },
+  "R99": {
+    "rarity": "Обычная",
+    "photo": "AgACAgIAAyEFAAT7qT64AAIF8Gshl5-tP6C33JpanRGXmiAG_OgxAAK8KWsbNJ8xSwaUGAImW3FvAQADAgADeQADPQQ",
+    "media_type": "photo",
+    "media": "",
+    "hidden": false,
+    "available_until": null
   }
 }
