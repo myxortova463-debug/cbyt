@@ -142,5 +142,13 @@
     "media": "",
     "hidden": false,
     "available_until": null
+  },
+  "Maksya CountryBalls": {
+    "rarity": "Легендарная",
+    "photo": "AgACAgIAAyEFAAT7qT64AAIGCmshmGA1jXL5N_McEjvCydoUz7ODAAIxIGsbNJ85S5zQaV8cNHwGAQADAgADeQADPQQ",
+    "media_type": "photo",
+    "media": "",
+    "hidden": false,
+    "available_until": null
   }
 }
