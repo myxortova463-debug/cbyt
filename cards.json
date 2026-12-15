@@ -118,5 +118,13 @@
     "media": "",
     "hidden": false,
     "available_until": null
+  },
+  "Renat CountryBalls": {
+    "rarity": "Легендарная",
+    "photo": "AgACAgIAAyEFAAT7qT64AAIF9mshl8oJfnag37HSk8Fa4Q2HzyIgAAI2IGsbNJ85S70AAfmcZ9Yq4AEAAwIAA3kAAz0E",
+    "media_type": "photo",
+    "media": "",
+    "hidden": false,
+    "available_until": null
   }
 }
