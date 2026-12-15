@@ -150,5 +150,13 @@
     "media": "",
     "hidden": false,
     "available_until": null
+  },
+  "Майнс": {
+    "rarity": "Легендарная",
+    "photo": "AgACAgIAAyEFAAT7qT64AAIGEGshmJ3FcNYRvtIYs-xeePmc6682AALsIWsbPHdBS0z4JcQfS-73AQADAgADeQADPQQ",
+    "media_type": "photo",
+    "media": "",
+    "hidden": false,
+    "available_until": null
   }
 }
