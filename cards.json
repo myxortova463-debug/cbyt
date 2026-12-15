@@ -174,5 +174,13 @@
     "media": "",
     "hidden": false,
     "available_until": null
+  },
+  "Воронеж CountryBalls": {
+    "rarity": "Редкая",
+    "photo": "AgACAgIAAyEFAAT7qT64AAIGLWshme-oVexpnfyoDOFcvbILrFhiAALhKWsbNJ8xSyE2YQABGh5CoQEAAwIAA3kAAz0E",
+    "media_type": "photo",
+    "media": "",
+    "hidden": false,
+    "available_until": null
   }
 }
