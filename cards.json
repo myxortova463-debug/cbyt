@@ -126,5 +126,13 @@
     "media": "",
     "hidden": false,
     "available_until": null
+  },
+  "MelonIlfil": {
+    "rarity": "Легендарная",
+    "photo": "AgACAgIAAyEFAAT7qT64AAIF_Gshl_Ry0FUXsIn-9FeT9mnBFGnJAALEKWsbNJ8xS2QkdPA_DDZoAQADAgADeQADPQQ",
+    "media_type": "photo",
+    "media": "",
+    "hidden": false,
+    "available_until": null
   }
 }
