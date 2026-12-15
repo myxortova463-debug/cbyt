@@ -38,7 +38,9 @@ except ImportError:
 
 # ============ КОНФИГ ============
 
-TOKEN = "8820754095:AAGom4_VqQUyUwrahW6FdQVMq2CWTAUUB-M"
+TOKEN = os.getenv("BOT_TOKEN") or os.getenv("TELEGRAM_BOT_TOKEN")
+if not TOKEN:
+    raise RuntimeError("BOT_TOKEN is not set. Add it in Render Environment Variables.")
 MSK = timezone(timedelta(hours=3))
 CREATOR_ID = 5956091492
 
@@ -499,10 +501,15 @@ def _access_middleware_msg(bot_instance, message):
         return SkipHandler()
 
     if tech_mode.get("enabled") and uid not in whitelist_ids:
-        try:
-            bot_instance.reply_to(message, tech_mode.get("message", "🔧 Тех. работы."))
-        except Exception:
-            pass
+        # В техрежиме отвечаем только на slash-команды. Остальные сообщения
+        # молча блокируем, чтобы бот не отправлял лишние уведомления.
+        command_text = (getattr(message, "text", None) or "").lstrip()
+        is_command = bool(re.match(r"^/[A-Za-z0-9_]+(?:@[A-Za-z0-9_]+)?(?:\s|$)", command_text))
+        if is_command:
+            try:
+                bot_instance.reply_to(message, tech_mode.get("message", "🔧 Тех. работы."))
+            except Exception:
+                pass
         return SkipHandler()
 
     if whitelist_enabled and uid not in whitelist_ids:
@@ -10797,8 +10804,6 @@ def auc_my_cancel(call):
     auc_my_list(call)
 # ============ HEALTH CHECK СЕРВЕР (FLASK) ============
 
-from flask import Flask, request as flask_request
-
 app = Flask(__name__)
 
 @app.route("/", methods=["GET", "POST"])
@@ -10848,17 +10853,6 @@ def track_chat(message):
                     bot.reply_to(message,
                         f"🚫 <b>Вы заблокированы</b>\n\n"
                         f"<blockquote>Причина: {escape_html(reason)}</blockquote>")
-                    last_activity[key] = now_msk().timestamp()
-            except Exception:
-                pass
-        elif tech_mode.get("enabled") and message.chat.type == "private":
-            try:
-                key = f"tech_{user_id}"
-                last_warn = last_activity.get(key, 0)
-                if isinstance(last_warn, str):
-                    last_warn = parse_dt(last_warn).timestamp()
-                if not last_warn or (now_msk().timestamp() - last_warn) > 300:
-                    bot.reply_to(message, tech_mode.get("message", "🔧 Тех. работы"))
                     last_activity[key] = now_msk().timestamp()
             except Exception:
                 pass
