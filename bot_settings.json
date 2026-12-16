@@ -238,7 +238,7 @@
     "max_per_user_per_day": 0
   },
   "qr": {
-    "fill_color": "red",
+    "fill_color": "white",
     "back_color": "black",
     "box_size": 10,
     "border": 2,
