@@ -57,7 +57,15 @@
       "price": 20,
       "created_at": "2026-12-16T23:35:17.412140+03:00",
       "status": "active"
+    },
+    "8": {
+      "card_name": "Ussuriysky CountryBalls",
+      "seller_id": 5956091492,
+      "seller_name": "Давід",
+      "price": 20,
+      "created_at": "2026-12-16T23:35:32.843082+03:00",
+      "status": "active"
     }
   },
-  "counter": 8
+  "counter": 9
 }
