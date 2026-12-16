@@ -1,5 +1,14 @@
 {
-  "players": {},
+  "players": {
+    "6200621395": {
+      "snowballs": 0,
+      "mandarins": 0,
+      "damage_level": 0,
+      "mandarin_level": 0,
+      "tree_level": 1,
+      "last_throw": 0
+    }
+  },
   "boss": null,
   "next_boss_at": 1797434432.692071,
   "settings": {
@@ -7,7 +16,7 @@
     "boss_enabled": false,
     "snowballs_enabled": false,
     "mandarins_enabled": false,
-    "tree_enabled": false,
+    "tree_enabled": true,
     "upgrades_enabled": false,
     "snowball_rating": false,
     "mandarin_rating": false
