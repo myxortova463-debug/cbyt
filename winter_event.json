@@ -14,7 +14,7 @@
   "settings": {
     "event_enabled": true,
     "boss_enabled": true,
-    "snowballs_enabled": false,
+    "snowballs_enabled": true,
     "mandarins_enabled": true,
     "tree_enabled": true,
     "upgrades_enabled": true,
