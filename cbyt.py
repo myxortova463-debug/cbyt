@@ -109,6 +109,7 @@ PLAYERS_LIST_PER_PAGE = 10
 CHATS_LIST_PER_PAGE = 10
 ADMIN_INVENTORY_PER_PAGE = 10
 TRADES_PER_PAGE = 7
+inventory_filters: dict = {}
 
 # Бонус
 BONUS_COOLDOWN = 10800  # 3 часа
@@ -119,11 +120,11 @@ BONUS_CHAT_URL = "https://t.me/CBYTchat"
 
 # Трейд
 TRADE_TRIGGER_RE = re.compile(
-    r"^\s*дать\s+(?:@([A-Za-z0-9_]{4,32})\s+)?(\d+)\s*([ОоOoМмMm])\s*$",
+    r"^\s*дать\s+(?:@([A-Za-z0-9_]{4,32})\s+)?(\d+)\s*([ОоOoМмMm]|СН|СНЕЖ[А-ЯЁ]+|МАНДАРИН[А-ЯЁ]*|МД)\s*$",
     re.IGNORECASE
 )
 TRADE_CURRENCY_PATTERN = re.compile(
-    r"^\s*дать\s+(?:@\w+\s+)?\d+\s*[ОоOoМмMm]\s*$",
+    r"^\s*дать\s+(?:@\w+\s+)?\d+\s*(?:[ОоOoМмMm]|СН|СНЕЖ[А-ЯЁ]+|МАНДАРИН[А-ЯЁ]*|МД)\s*$",
     re.IGNORECASE
 )
 CARDS_TRADE_TRIGGERS = (
@@ -183,26 +184,30 @@ def _default_texts() -> dict:
             "Узнать все функции можно по команде /help"
         ),
         "help": (
-            "🎃 <b>ПОМОЩЬ И ПОДДЕРЖКА</b>\n\n"
-            "🎮 <b>Команды:</b>\n"
+            "❄️ <b>CBYT · ПОМОЩЬ И ПОДДЕРЖКА</b>\n"
+            "<i>Добро пожаловать в зимний сезон!</i>\n\n"
+            "🎮 <b>Обычные команды</b>\n"
             "<blockquote>"
             "• /start — Приветствие\n"
             "• /countryball — Получить карточку\n"
             "• /inventory — Ваш инвентарь\n"
             "• /profile — Ваш профиль\n"
-            "• /top — Рейтинг игроков\n"
+            "• /top — Общий рейтинг\n"
             "• /bonus — Бонус за подписку\n"
-            "• /daily — Ежедневная награда и серия входов\n"
+            "• /daily — Ежедневная награда\n"
             "• /vip — Купить VIP\n"
-            "• /upgrade — Прокачка\n"
-            "• /winter — Зимнее событие\n"
-            "• /winterupgrade — Зимние улучшения\n"
-            "• /tree — Новогодняя ёлка\n"
-            "• /wintertop — Зимние рейтинги\n"
-            "• /trade — Трейд\n"
-            "• /auction — Аукцион\n"
+            "• /upgrade — Обычная прокачка\n"
+            "• /trade — Передача валют и карт\n"
+            "• /auction — Аукцион карт\n"
             "• промо #КОД — Активировать промокод\n"
             "• /help — Эта справка\n"
+            "</blockquote>\n\n"
+            "🎄 <b>НОВОГОДНИЕ КОМАНДЫ</b>\n"
+            "<blockquote>"
+            "❄️ /winter — Зимний профиль\n"
+            "☃️ /throw — Бросить снежок в босса\n"
+            "⚒ /winterupgrade — Зимние улучшения\n"
+            "🎄 /tree — Новогодняя ёлка\n"
             "</blockquote>\n\n"
             + THICK_LINE
         ),
@@ -315,15 +320,15 @@ def _default_texts() -> dict:
             "🎁 За каждый бросок начисляется 1 снежок валюты!"),
         "winter_boss_defeated": "🏆 <b>ЛЕДЯНОЙ ХРАНИТЕЛЬ ПОКИНУЛ АРЕНУ!</b>",
         "winter_boss_no_attackers": "В этот раз никто не успел атаковать босса.",
-        "winter_boss_personal_reward": "🏆 Вы заняли <b>{place}-е место</b>! Награда: 🍊 <b>{amount}</b> мандаринок.",
+        "winter_boss_personal_reward": "🏆 Вы заняли <b>{place}-е место</b>!\n🎁 Награда: 🍊 <b>{amount}</b> мандаринок и ☃️ <b>{snowballs}</b> снежков за участие.",
         "winter_profile_header": "❄️ <b>ЗИМНЕЕ СОБЫТИЕ CBYT</b>",
         "winter_profile_body": ("☃️ Снежки: <b>{snowballs}</b>\n"
             "🍊 Мандаринки: <b>{mandarins}</b>\n"
             "💥 Урон: <b>{damage}</b> · уровень {damage_level}/10\n"
             "🍊 Множитель мандаринок: <b>x{mandarin_mult}</b> · уровень {mandarin_level}/3\n"
             "🎄 Ёлка: <b>{tree_level}/5</b> · бонус x{tree_mult}\n"
-            "{boss_line}\n\nКоманды: /wintertop · /winterupgrade · /tree"),
-        "winter_boss_result_line": "{place}. {name} — {damage} урона · 🍊 +{amount}",
+            "{boss_line}\n\nКоманды: /throw · /winterupgrade · /tree"),
+        "winter_boss_result_line": "<blockquote>{place}. {name} — {damage} урона · 🍊 +{amount} · ☃️ {snowballs}</blockquote>",
         "winter_boss_inactive": "👑 Босс сейчас неактивен",
         "winter_event_disabled": "❄️ Зимние механики пока выключены администрацией.",
         "winter_boss_disabled": "Босс отключён",
@@ -339,7 +344,7 @@ def _default_texts() -> dict:
         "winter_photo_unknown_setting": "Неизвестная настройка",
         "winter_settings_updated": "Настройка обновлена",
         "winter_enabled_alert": "Зимние механики включены",
-        "winter_upgrade_prompt": "<b>Выберите улучшение:</b>",
+        "winter_upgrade_prompt": "⚒ <b>ЗИМНЯЯ ПРОКАЧКА</b>\n▬▬▬▬▬▬▬▬▬▬▬▬▬▬\nВыберите характеристику, которую хотите улучшить. Цена указана на кнопке.",
         "winter_top_header": "🏆 <b>ЗИМНИЕ РЕЙТИНГИ</b>",
         "winter_top_snowballs": "☃️ <b>Снежки</b>",
         "winter_top_mandarins": "🍊 <b>Мандаринки</b>",
@@ -1514,6 +1519,7 @@ def _winter_defaults() -> dict:
             "mandarin": [25000, 100000],
             "tree": [5000, 15000, 40000, 100000],
         },
+        "multipliers": {"tree": [1.00, 1.05, 1.10, 1.15, 1.20], "mandarin": [1, 2, 4]},
         "tree_images": {}, "boss_photo": None,
         "texts": {},
     }
@@ -1525,11 +1531,15 @@ def save_winter() -> None:
 
 def winter_enabled(key: str) -> bool:
     settings = winter_data.get("settings", {})
-    # Главный переключатель блокирует весь зимний функционал, даже если
-    # администратор заранее включил отдельные пункты в меню.
+    # Для фоновых задач и выдачи наград действует реальное состояние тумблеров.
     if key != "event_enabled" and not bool(settings.get("event_enabled", False)):
         return False
     return bool(settings.get(key, False))
+
+
+def winter_enabled_for(key: str, user_id: int) -> bool:
+    """Администраторы могут вручную тестировать механику при выключенном тумблере."""
+    return is_admin(int(user_id)) or winter_enabled(key)
 
 
 def winter_player(user_id: int) -> dict:
@@ -1545,18 +1555,24 @@ def winter_player(user_id: int) -> dict:
     return data
 
 
-def winter_tree_mult(player: dict) -> float:
-    if not winter_enabled("tree_enabled"):
+def winter_tree_mult(player: dict, force: bool = False) -> float:
+    if not force and not winter_enabled("tree_enabled"):
         return 1.0
-    return 1.0 + 0.05 * max(0, min(4, int(player.get("tree_level", 1)) - 1))
+    values = winter_data.get("multipliers", {}).get("tree", [1.00, 1.05, 1.10, 1.15, 1.20])
+    level = max(1, min(5, int(player.get("tree_level", 1))))
+    try: return max(0.01, float(values[level - 1]))
+    except Exception: return 1.0 + 0.05 * (level - 1)
 
 
 def winter_damage(player: dict) -> int:
     return 10 * (2 ** max(0, min(9, int(player.get("damage_level", 0)))))
 
 
-def winter_mandarin_mult(player: dict) -> int:
-    return 2 ** max(0, min(2, int(player.get("mandarin_level", 0))))
+def winter_mandarin_mult(player: dict) -> float:
+    values = winter_data.get("multipliers", {}).get("mandarin", [1, 2, 4])
+    level = max(0, min(2, int(player.get("mandarin_level", 0))))
+    try: return max(0.01, float(values[level]))
+    except Exception: return float(2 ** level)
 
 
 def winter_broadcast(text: str, photo: str = None, reply_markup=None) -> None:
@@ -1595,12 +1611,14 @@ def winter_finish_boss() -> None:
     if not boss:
         return
     # Дерево усиливает суммарную награду снежками за все броски в этом бою.
-    if winter_enabled("snowballs_enabled"):
-        for uid_key, count in boss.get("throws", {}).items():
-            player = winter_player(int(uid_key))
-            bonus = max(0, int(int(count) * winter_tree_mult(player)) - int(count))
-            if bonus:
-                player["snowballs"] = int(player.get("snowballs", 0)) + bonus
+    snowball_rewards = {}
+    for uid_key, count in boss.get("throws", {}).items():
+        player = winter_player(int(uid_key))
+        base_count = int(count)
+        bonus = max(0, int(base_count * winter_tree_mult(player)) - base_count) if winter_enabled("snowballs_enabled") else 0
+        snowball_rewards[str(uid_key)] = base_count + bonus
+        if bonus:
+            player["snowballs"] = int(player.get("snowballs", 0)) + bonus
     ranking = sorted(((int(uid), int(dmg)) for uid, dmg in boss.get("damage", {}).items()),
                      key=lambda x: x[1], reverse=True)
     rewards = [1000, 750, 500, 350, 200]
@@ -1618,13 +1636,17 @@ def winter_finish_boss() -> None:
                 name = escape_html(getattr(chat_member, "first_name", None) or str(uid))
             except Exception:
                 name = f"Игрок {uid}"
+            snow_earned = int(snowball_rewards.get(str(uid), boss.get("throws", {}).get(str(uid), 0)))
             lines.append(get_text("winter_boss_result_line").format(
                 place=place, name=name,
                 damage=f"{dmg:,}".replace(",", " "),
                 amount=f"{amount:,}".replace(",", " "),
+                snowballs=f"{snow_earned:,}".replace(",", " "),
             ))
             try:
-                bot.send_message(uid, get_text("winter_boss_personal_reward").format(place=place, amount=f"{amount:,}".replace(",", " ")))
+                bot.send_message(uid, get_text("winter_boss_personal_reward").format(
+                    place=place, amount=f"{amount:,}".replace(",", " "),
+                    snowballs=f"{snow_earned:,}".replace(",", " ")))
             except Exception:
                 pass
     else:
@@ -1679,17 +1701,17 @@ def winter_profile_text(user_id: int) -> str:
 def winter_command(message):
     if not is_feature_enabled("winter", message.from_user.id):
         return
-    if not winter_enabled("event_enabled"):
+    if not winter_enabled_for("event_enabled", message.from_user.id):
         bot.reply_to(message, get_text("winter_event_disabled"))
         return
     bot.reply_to(message, winter_profile_text(message.from_user.id))
 
 
 def winter_throw(user_id: int, chat_id: int, call_id: str = None):
-    if not winter_enabled("boss_enabled"):
+    if not winter_enabled_for("boss_enabled", user_id):
         if call_id: bot.answer_callback_query(call_id, get_text("winter_boss_disabled"), show_alert=True)
         return
-    if not winter_enabled("snowballs_enabled"):
+    if not winter_enabled_for("snowballs_enabled", user_id):
         if call_id: bot.answer_callback_query(call_id, get_text("winter_snow_currency_disabled"), show_alert=True)
         return
     boss = winter_data.get("boss")
@@ -1739,30 +1761,48 @@ def winter_throw_callback(call):
 def winter_upgrade_command(message):
     uid = message.from_user.id
     player = winter_player(uid)
-    if not winter_enabled("upgrades_enabled"):
+    if not winter_enabled_for("upgrades_enabled", uid):
         bot.reply_to(message, get_text("winter_upgrades_disabled")); return
     markup = InlineKeyboardMarkup()
-    if winter_enabled("snowballs_enabled") and int(player.get("damage_level", 0)) < 9:
+    if winter_enabled_for("mandarins_enabled", uid) and int(player.get("damage_level", 0)) < 9:
         idx = int(player["damage_level"])
         cost = winter_data.get("prices", {}).get("damage", _winter_defaults()["prices"]["damage"])[idx]
-        markup.add(InlineKeyboardButton(text=get_button("winter_damage_upgrade", price=f"{cost:,}".replace(",", " ")), callback_data="winter_up_damage"))
-    if winter_enabled("snowballs_enabled") and int(player.get("mandarin_level", 0)) < 2:
+        markup.add(InlineKeyboardButton(text=get_button("winter_damage_upgrade", price=f"{cost:,}".replace(",", " ")), callback_data=f"winter_up_damage:{uid}"))
+    if winter_enabled_for("snowballs_enabled", uid) and int(player.get("mandarin_level", 0)) < 2:
         idx = int(player["mandarin_level"])
         cost = winter_data.get("prices", {}).get("mandarin", [25000,100000])[idx]
-        markup.add(InlineKeyboardButton(text=get_button("winter_mandarin_upgrade", multiplier=2 ** (idx+1), price=f"{cost:,}".replace(",", " ")), callback_data="winter_up_mandarin"))
-    markup.add(InlineKeyboardButton(text=get_button("winter_refresh"), callback_data="winter_up_refresh"))
+        markup.add(InlineKeyboardButton(text=get_button("winter_mandarin_upgrade", multiplier=winter_mandarin_mult({"mandarin_level": idx + 1}), price=f"{cost:,}".replace(",", " ")), callback_data=f"winter_up_mandarin:{uid}"))
+    markup.add(InlineKeyboardButton(text=get_button("winter_refresh"), callback_data=f"winter_up_refresh:{uid}"))
     bot.reply_to(message, winter_profile_text(uid) + "\n\n" + get_text("winter_upgrade_prompt"), reply_markup=markup)
 
 
-@bot.callback_query_handler(func=lambda call: call.data in {"winter_up_damage", "winter_up_mandarin", "winter_up_refresh"})
+@bot.callback_query_handler(func=lambda call: call.data.startswith(("winter_up_damage", "winter_up_mandarin", "winter_up_refresh")))
 def winter_upgrade_callback(call):
-    uid = call.from_user.id
+    try:
+        action, owner_raw = call.data.rsplit(":", 1)
+        owner_id = int(owner_raw)
+    except Exception:
+        bot.answer_callback_query(call.id, "❌ Ошибка", show_alert=True); return
+    if call.from_user.id != owner_id:
+        bot.answer_callback_query(call.id, get_text("wrong_user"), show_alert=True); return
+    uid = owner_id
     player = winter_player(uid)
-    if call.data == "winter_up_refresh":
-        bot.answer_callback_query(call.id); return
-    if not winter_enabled("upgrades_enabled"):
+    if action == "winter_up_refresh":
+        bot.answer_callback_query(call.id)
+        markup = InlineKeyboardMarkup()
+        if winter_enabled_for("mandarins_enabled", uid) and int(player.get("damage_level", 0)) < 9:
+            idx = int(player.get("damage_level", 0)); cost = winter_data.get("prices", {}).get("damage", _winter_defaults()["prices"]["damage"])[idx]
+            markup.add(InlineKeyboardButton(text=get_button("winter_damage_upgrade", price=f"{cost:,}".replace(",", " ")), callback_data=f"winter_up_damage:{uid}"))
+        if winter_enabled_for("snowballs_enabled", uid) and int(player.get("mandarin_level", 0)) < 2:
+            idx = int(player.get("mandarin_level", 0)); cost = winter_data.get("prices", {}).get("mandarin", _winter_defaults()["prices"]["mandarin"])[idx]
+            markup.add(InlineKeyboardButton(text=get_button("winter_mandarin_upgrade", multiplier=winter_mandarin_mult({"mandarin_level": idx + 1}), price=f"{cost:,}".replace(",", " ")), callback_data=f"winter_up_mandarin:{uid}"))
+        markup.add(InlineKeyboardButton(text=get_button("winter_refresh"), callback_data=f"winter_up_refresh:{uid}"))
+        try: bot.edit_message_text(winter_profile_text(uid) + "\n\n" + get_text("winter_upgrade_prompt"), call.message.chat.id, call.message.message_id, parse_mode="HTML", reply_markup=markup)
+        except Exception: pass
+        return
+    if not winter_enabled_for("upgrades_enabled", uid):
         bot.answer_callback_query(call.id, get_text("winter_upgrades_disabled"), show_alert=True); return
-    if call.data == "winter_up_damage":
+    if action == "winter_up_damage":
         level = int(player.get("damage_level", 0)); costs = winter_data.get("prices", {}).get("damage", _winter_defaults()["prices"]["damage"])
         if level >= 9: bot.answer_callback_query(call.id, get_text("winter_upgrade_max"), show_alert=True); return
         cost = int(costs[level]); currency = "mandarins"
@@ -1770,7 +1810,8 @@ def winter_upgrade_callback(call):
         level = int(player.get("mandarin_level", 0)); costs = winter_data.get("prices", {}).get("mandarin", [25000,100000])
         if level >= 2: bot.answer_callback_query(call.id, get_text("winter_upgrade_max"), show_alert=True); return
         cost = int(costs[level]); currency = "snowballs"
-    if not winter_enabled("snowballs_enabled") or (currency == "mandarins" and not winter_enabled("mandarins_enabled")):
+    required_currency = "mandarins_enabled" if currency == "mandarins" else "snowballs_enabled"
+    if not winter_enabled_for(required_currency, uid):
         bot.answer_callback_query(call.id, get_text("winter_currency_disabled"), show_alert=True); return
     if int(player.get(currency, 0)) < cost:
         bot.answer_callback_query(call.id, get_text("winter_not_enough_currency"), show_alert=True); return
@@ -1785,13 +1826,13 @@ def winter_upgrade_callback(call):
 @bot.message_handler(commands=["tree"])
 def winter_tree_command(message):
     uid = message.from_user.id; player = winter_player(uid)
-    if not winter_enabled("tree_enabled"):
+    if not winter_enabled_for("tree_enabled", uid):
         bot.reply_to(message, get_text("winter_tree_disabled")); return
     lvl = int(player.get("tree_level", 1)); markup = InlineKeyboardMarkup()
     if lvl < 5:
         costs = winter_data.get("prices", {}).get("tree", [5000,15000,40000,100000])
-        markup.add(InlineKeyboardButton(text=get_button("winter_tree_upgrade", level=lvl+1, price=f"{costs[lvl-1]:,}".replace(",", " ")), callback_data="winter_tree_upgrade"))
-    caption = get_text("winter_tree_caption").format(level=lvl, multiplier=winter_tree_mult(player))
+        markup.add(InlineKeyboardButton(text=get_button("winter_tree_upgrade", level=lvl+1, price=f"{costs[lvl-1]:,}".replace(",", " ")), callback_data=f"winter_tree_upgrade:{uid}"))
+    caption = get_text("winter_tree_caption").format(level=lvl, multiplier=winter_tree_mult(player, force=is_admin(uid)))
     photo = winter_data.get("tree_images", {}).get(str(lvl))
     if photo:
         bot.send_photo(message.chat.id, photo, caption=caption, parse_mode="HTML", reply_markup=markup, reply_to_message_id=message.message_id)
@@ -1799,36 +1840,23 @@ def winter_tree_command(message):
         bot.reply_to(message, caption, reply_markup=markup)
 
 
-@bot.callback_query_handler(func=lambda call: call.data == "winter_tree_upgrade")
+@bot.callback_query_handler(func=lambda call: call.data.startswith("winter_tree_upgrade"))
 def winter_tree_upgrade(call):
-    player = winter_player(call.from_user.id); lvl = int(player.get("tree_level", 1))
-    if not winter_enabled("tree_enabled") or lvl >= 5:
+    try: owner_id = int(call.data.split(":", 1)[1])
+    except Exception:
+        bot.answer_callback_query(call.id, "❌ Ошибка", show_alert=True); return
+    if call.from_user.id != owner_id:
+        bot.answer_callback_query(call.id, get_text("wrong_user"), show_alert=True); return
+    player = winter_player(owner_id); lvl = int(player.get("tree_level", 1))
+    if not winter_enabled_for("tree_enabled", owner_id) or lvl >= 5:
         bot.answer_callback_query(call.id, get_text("winter_tree_upgrade_unavailable"), show_alert=True); return
     costs = winter_data.get("prices", {}).get("tree", [5000,15000,40000,100000]); cost = int(costs[lvl-1])
-    if not winter_enabled("mandarins_enabled") or int(player.get("mandarins", 0)) < cost:
+    if not winter_enabled_for("mandarins_enabled", owner_id) or int(player.get("mandarins", 0)) < cost:
         bot.answer_callback_query(call.id, get_text("winter_tree_not_enough"), show_alert=True); return
     player["mandarins"] = int(player["mandarins"]) - cost; player["tree_level"] = lvl + 1
     save_winter(); bot.answer_callback_query(call.id, get_text("winter_tree_upgrade_success"))
-    try: bot.edit_message_text(get_text("winter_tree_upgraded").format(level=lvl+1, multiplier=winter_tree_mult(player)), call.message.chat.id, call.message.message_id, parse_mode="HTML")
+    try: bot.edit_message_text(get_text("winter_tree_upgraded").format(level=lvl+1, multiplier=winter_tree_mult(player, force=is_admin(owner_id))), call.message.chat.id, call.message.message_id, parse_mode="HTML")
     except Exception: pass
-
-
-@bot.message_handler(commands=["wintertop"])
-def winter_top_command(message):
-    if not winter_enabled("event_enabled"):
-        bot.reply_to(message, get_text("winter_event_disabled"))
-        return
-    lines = [get_text("winter_top_header"), ""]
-    players = winter_data.get("players", {})
-    if winter_enabled("snowball_rating"):
-        lines.append(get_text("winter_top_snowballs"))
-        for i, (uid, d) in enumerate(sorted(players.items(), key=lambda x: int(x[1].get("snowballs",0)), reverse=True)[:10], 1):
-            lines.append(f"{i}. <code>{uid}</code> — {int(d.get('snowballs',0)):,}".replace(",", " "))
-    if winter_enabled("mandarin_rating"):
-        lines.append("\n" + get_text("winter_top_mandarins"))
-        for i, (uid, d) in enumerate(sorted(players.items(), key=lambda x: int(x[1].get("mandarins",0)), reverse=True)[:10], 1):
-            lines.append(f"{i}. <code>{uid}</code> — {int(d.get('mandarins',0)):,}".replace(",", " "))
-    bot.reply_to(message, "\n".join(lines))
 
 
 @bot.callback_query_handler(func=lambda call: call.data == "adm_winter_menu")
@@ -1840,11 +1868,94 @@ def adm_winter_menu(call):
     markup = InlineKeyboardMarkup()
     for key,label in labels:
         markup.add(InlineKeyboardButton(text=("✅ " if st.get(key,True) else "❌ ")+label, callback_data="adm_winter_toggle:"+key))
+    markup.add(InlineKeyboardButton(text="💰 Цены зимних улучшений", callback_data="adm_winter_prices"))
+    markup.add(InlineKeyboardButton(text="✖️ Множители ёлки и мандаринок", callback_data="adm_winter_multipliers"))
     markup.add(InlineKeyboardButton(text="🖼 Фото босса", callback_data="adm_winter_photo:boss"))
     markup.add(InlineKeyboardButton(text="🎄 Фото уровней ёлки", callback_data="adm_winter_tree_photos"))
     markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_features"))
     text = get_text("winter_mechanics_header")
     safe_edit_text(call.message.chat.id, call.message.message_id, text, markup)
+
+
+@bot.callback_query_handler(func=lambda call: call.data == "adm_winter_prices")
+def adm_winter_prices(call):
+    if not is_admin(call.from_user.id): bot.answer_callback_query(call.id); return
+    bot.answer_callback_query(call.id)
+    markup = InlineKeyboardMarkup()
+    for group, label in (("damage", "Урон снежка"), ("mandarin", "Множитель мандаринок"), ("tree", "Ёлка")):
+        values = winter_data.get("prices", {}).get(group, _winter_defaults()["prices"][group])
+        for idx, value in enumerate(values):
+            markup.add(InlineKeyboardButton(text=f"{label} · уровень {idx+2}: {int(value):,}".replace(",", " "), callback_data=f"adm_wprice:{group}:{idx}"))
+    markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_winter_menu"))
+    safe_edit_text(call.message.chat.id, call.message.message_id, "💰 <b>ЦЕНЫ ЗИМНИХ УЛУЧШЕНИЙ</b>\nВыберите цену для изменения:", markup)
+
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("adm_wprice:"))
+def adm_wprice_start(call):
+    if not is_admin(call.from_user.id): bot.answer_callback_query(call.id); return
+    try: _, group, idx = call.data.split(":"); idx = int(idx)
+    except Exception: bot.answer_callback_query(call.id, "Ошибка", show_alert=True); return
+    values = winter_data.get("prices", {}).get(group, [])
+    if group not in ("damage", "mandarin", "tree") or idx < 0 or idx >= len(values):
+        bot.answer_callback_query(call.id, "Цена не найдена", show_alert=True); return
+    bot.answer_callback_query(call.id)
+    set_state(call.from_user.id, "adm_wprice", group=group, index=idx)
+    bot.send_message(call.message.chat.id, f"Введите новую цену (целое число от 0 до 1 000 000 000). Сейчас: <b>{values[idx]}</b>\nОтмена: /cancel")
+
+
+@bot.message_handler(func=check_state("adm_wprice"))
+def adm_wprice_receive(message):
+    uid = message.from_user.id
+    if not is_admin(uid): clear_state(uid); return
+    raw = (message.text or "").strip()
+    if raw.lower() == "/cancel": clear_state(uid); bot.reply_to(message, "Отменено."); return
+    try: value = int(raw); assert 0 <= value <= 1_000_000_000
+    except Exception: bot.reply_to(message, "Введите целое число от 0 до 1 000 000 000."); return
+    st = get_state_data(uid); group = st.get("group"); idx = int(st.get("index", -1))
+    values = winter_data.setdefault("prices", {}).setdefault(group, list(_winter_defaults()["prices"].get(group, [])))
+    if idx < 0 or idx >= len(values): clear_state(uid); bot.reply_to(message, "Уровень не найден."); return
+    values[idx] = value; save_winter(); clear_state(uid)
+    bot.reply_to(message, "✅ Цена сохранена.")
+
+
+@bot.callback_query_handler(func=lambda call: call.data == "adm_winter_multipliers")
+def adm_winter_multipliers(call):
+    if not is_admin(call.from_user.id): bot.answer_callback_query(call.id); return
+    bot.answer_callback_query(call.id)
+    markup = InlineKeyboardMarkup()
+    for group, label in (("tree", "Ёлка"), ("mandarin", "Мандаринки")):
+        values = winter_data.get("multipliers", {}).get(group, _winter_defaults()["multipliers"][group])
+        for idx, value in enumerate(values):
+            markup.add(InlineKeyboardButton(text=f"{label} · уровень {idx+1}: x{value}", callback_data=f"adm_wmult:{group}:{idx}"))
+    markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_winter_menu"))
+    safe_edit_text(call.message.chat.id, call.message.message_id, "✖️ <b>МНОЖИТЕЛИ ЗИМНЕГО СОБЫТИЯ</b>\nВыберите множитель для изменения:", markup)
+
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("adm_wmult:"))
+def adm_wmult_start(call):
+    if not is_admin(call.from_user.id): bot.answer_callback_query(call.id); return
+    try: _, group, idx = call.data.split(":"); idx = int(idx)
+    except Exception: bot.answer_callback_query(call.id, "Ошибка", show_alert=True); return
+    vals = winter_data.get("multipliers", {}).get(group, [])
+    if group not in ("tree", "mandarin") or idx < 0 or idx >= len(vals): bot.answer_callback_query(call.id, "Множитель не найден", show_alert=True); return
+    bot.answer_callback_query(call.id)
+    set_state(call.from_user.id, "adm_wmult", group=group, index=idx)
+    bot.send_message(call.message.chat.id, f"Введите новый множитель (число больше 0). Сейчас: <b>{vals[idx]}</b>\nОтмена: /cancel")
+
+
+@bot.message_handler(func=check_state("adm_wmult"))
+def adm_wmult_receive(message):
+    uid = message.from_user.id
+    if not is_admin(uid): clear_state(uid); return
+    raw = (message.text or "").strip()
+    if raw.lower() == "/cancel": clear_state(uid); bot.reply_to(message, "Отменено."); return
+    try: value = float(raw.replace(",", ".")); assert 0 < value <= 1000
+    except Exception: bot.reply_to(message, "Введите число больше 0 и не больше 1000."); return
+    st = get_state_data(uid); group = st.get("group"); idx = int(st.get("index", -1))
+    vals = winter_data.setdefault("multipliers", {}).setdefault(group, list(_winter_defaults()["multipliers"].get(group, [])))
+    if idx < 0 or idx >= len(vals): clear_state(uid); bot.reply_to(message, "Уровень не найден."); return
+    vals[idx] = value; save_winter(); clear_state(uid)
+    bot.reply_to(message, "✅ Множитель сохранён.")
 
 
 @bot.callback_query_handler(func=lambda call: call.data == "adm_winter_tree_photos")
@@ -2141,7 +2252,18 @@ def help_command(message):
     if user_id:
         log_activity(user_id)
     text = get_text("help")
-    bot.send_message(message.chat.id, text)
+    markup = InlineKeyboardMarkup(row_width=2)
+    markup.add(
+        InlineKeyboardButton(
+            text="👨‍💻 Разработчик",
+            url="https://t.me/BlockDavidYT"
+        ),
+        InlineKeyboardButton(
+            text="🛟 Тех.поддержка",
+            url="https://t.me/papaedetBvolgograd"
+        )
+    )
+    bot.send_message(message.chat.id, text, reply_markup=markup)
 
 
 # ============ ДОБАВЛЕНИЕ В ГРУППУ ============
@@ -2670,7 +2792,7 @@ def _inventory_counts(user_id: int) -> dict:
 
 
 def show_inventory(chat_id: int, user_id: int, page: int = 0,
-                   message_id: int = None, reply_to: int = None) -> None:
+                   message_id: int = None, reply_to: int = None, query: str = None) -> None:
     cards = user_cards.get(user_id, [])
 
     if not cards:
@@ -2688,6 +2810,13 @@ def show_inventory(chat_id: int, user_id: int, page: int = 0,
 
     counts = _inventory_counts(user_id)
     sorted_cards = _sorted_inventory_cards(user_id)
+    if query is None: query = inventory_filters.get(user_id, "")
+    if query:
+        q = query.strip()
+        if q in {info.get("emoji", "") for info in get_rarities().values()}:
+            sorted_cards = [c for c in sorted_cards if (get_rarity(get_card_rarity(c)) or {}).get("emoji", "") == q]
+        else:
+            sorted_cards = [c for c in sorted_cards if q.casefold() in c.casefold()]
 
     total_items = len(sorted_cards)
     total_pages = max(1, (total_items + INVENTORY_PER_PAGE - 1) // INVENTORY_PER_PAGE)
@@ -2702,7 +2831,7 @@ def show_inventory(chat_id: int, user_id: int, page: int = 0,
         icon = get_card_media_icon(card_name)
         global_idx = start + idx_in_page
         markup.add(InlineKeyboardButton(
-            text=f"{icon} {card_name} [{rarity}] — {count} шт.",
+            text=f"{(get_rarity(rarity) or {}).get('emoji', '❔')} {card_name} — {count} шт.",
             callback_data=f"inv_open:{user_id}:{page}:{global_idx}",
         ))
 
@@ -2717,12 +2846,16 @@ def show_inventory(chat_id: int, user_id: int, page: int = 0,
     if nav_buttons:
         markup.row(*nav_buttons)
 
+    markup.add(InlineKeyboardButton(text="🔎 Поиск по названию / редкости", callback_data=f"inv_search:{user_id}"))
+    if inventory_filters.get(user_id):
+        markup.add(InlineKeyboardButton(text="✖️ Сбросить поиск", callback_data=f"inv_search_clear:{user_id}"))
     markup.add(InlineKeyboardButton(text=get_button("inv_close"), callback_data=f"inv_close:{user_id}"))
 
     text = (
         f"🎒 <b>ВАШ ИНВЕНТАРЬ</b>\n"
         f"{THICK_LINE}\n"
-        f"Нажмите на карточку, чтобы открыть её."
+        f"{'Ничего не найдено по этому запросу.' if query and not page_items else 'Нажмите на карточку, чтобы открыть её.'}\n"
+        f"🔎 Поиск: <b>{escape_html(query or 'не задан')}</b>"
     )
 
     if message_id:
@@ -2740,6 +2873,12 @@ def show_inventory_card(chat_id: int, user_id: int, page: int,
 
     counts = _inventory_counts(user_id)
     sorted_cards = _sorted_inventory_cards(user_id)
+    q = inventory_filters.get(user_id, "")
+    if q:
+        if q in {info.get("emoji", "") for info in get_rarities().values()}:
+            sorted_cards = [c for c in sorted_cards if (get_rarity(get_card_rarity(c)) or {}).get("emoji", "") == q]
+        else:
+            sorted_cards = [c for c in sorted_cards if q.casefold() in c.casefold()]
 
     if global_idx < 0 or global_idx >= len(sorted_cards):
         return
@@ -2840,7 +2979,44 @@ def show_inventory_card(chat_id: int, user_id: int, page: int,
 def inventory_command(message):
     if not is_feature_enabled("inventory", message.from_user.id):
         return
-    show_inventory(message.chat.id, message.from_user.id, page=0, reply_to=message.message_id)
+    raw = (message.text or "").split(maxsplit=1)
+    query = raw[1].strip() if len(raw) > 1 else None
+    if query is not None: inventory_filters[message.from_user.id] = query
+    show_inventory(message.chat.id, message.from_user.id, page=0, reply_to=message.message_id, query=query)
+
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("inv_search:"))
+def inv_search_start(call):
+    try: owner_id = int(call.data.split(":", 1)[1])
+    except Exception: bot.answer_callback_query(call.id); return
+    if call.from_user.id != owner_id:
+        bot.answer_callback_query(call.id, get_text("wrong_user"), show_alert=True); return
+    bot.answer_callback_query(call.id)
+    set_state(owner_id, "inv_search")
+    bot.send_message(call.message.chat.id, "🔎 Отправьте название карты или эмодзи редкости (например 🔵). Для отмены — /cancel.")
+
+
+@bot.message_handler(func=check_state("inv_search"))
+def inv_search_receive(message):
+    uid = message.from_user.id
+    q = (message.text or "").strip()
+    if q.lower() == "/cancel":
+        clear_state(uid); bot.reply_to(message, "Поиск отменён."); return
+    if not q:
+        bot.reply_to(message, "Введите название или эмодзи редкости."); return
+    clear_state(uid); inventory_filters[uid] = q
+    show_inventory(message.chat.id, uid, page=0, reply_to=message.message_id, query=q)
+
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("inv_search_clear:"))
+def inv_search_clear(call):
+    try: owner_id = int(call.data.split(":", 1)[1])
+    except Exception: bot.answer_callback_query(call.id); return
+    if call.from_user.id != owner_id:
+        bot.answer_callback_query(call.id, get_text("wrong_user"), show_alert=True); return
+    inventory_filters.pop(owner_id, None)
+    bot.answer_callback_query(call.id, "Поиск сброшен")
+    show_inventory(call.message.chat.id, owner_id, 0, message_id=call.message.message_id, query="")
 
 
 @bot.callback_query_handler(func=lambda call: call.data == "inv_noop")
@@ -3065,6 +3241,7 @@ def profile_command(message):
     cards_count = len(set(user_cards[user_id]))
     exp = user_exp[user_id]
     total = len(cards_db)
+    winter_stats = winter_player(user_id)
 
     cd_lvl = get_upgrade_level(user_id, "cooldown")
     co_lvl = get_upgrade_level(user_id, "coins")
@@ -3088,6 +3265,9 @@ def profile_command(message):
             f"💸 Монеток: {coins}\n"
             f"⚡ Прокачка: кд {cd_lvl} | монеты {co_lvl} | опыт {ex_lvl}"
         )
+
+    body += (f"\n☃️ Снежки: <b>{int(winter_stats.get('snowballs', 0)):,}</b>"
+             f"\n🍊 Мандаринки: <b>{int(winter_stats.get('mandarins', 0)):,}</b>").replace(",", " ")
 
     if vip_text:
         try:
@@ -3155,9 +3335,20 @@ def top_command(message):
         f"<blockquote>{coins_text}</blockquote>\n"
         f"{THICK_LINE}\n"
         f"💎 <b>ТОП ПО ОПЫТУ:</b>\n"
-        f"<blockquote>{exp_text}</blockquote>\n"
-        f"{THICK_LINE}"
+        f"<blockquote>{exp_text}</blockquote>"
     )
+    winter_players = winter_data.get("players", {})
+    if winter_enabled_for("snowball_rating", user_id):
+        rows = []
+        for i, (uid, d) in enumerate(sorted(winter_players.items(), key=lambda x: int(x[1].get("snowballs", 0)), reverse=True)[:10], 1):
+            rows.append(f"{i}. {escape_html(_get_user_display_short(int(uid)))} — <b>{int(d.get('snowballs', 0)):,}</b>".replace(",", " "))
+        text += f"\n{THICK_LINE}\n☃️ <b>ТОП ПО СНЕЖКАМ:</b>\n<blockquote>{'\n'.join(rows) if rows else 'Пока пусто'}</blockquote>"
+    if winter_enabled_for("mandarin_rating", user_id):
+        rows = []
+        for i, (uid, d) in enumerate(sorted(winter_players.items(), key=lambda x: int(x[1].get("mandarins", 0)), reverse=True)[:10], 1):
+            rows.append(f"{i}. {escape_html(_get_user_display_short(int(uid)))} — <b>{int(d.get('mandarins', 0)):,}</b>".replace(",", " "))
+        text += f"\n{THICK_LINE}\n🍊 <b>ТОП ПО МАНДАРИНКАМ:</b>\n<blockquote>{'\n'.join(rows) if rows else 'Пока пусто'}</blockquote>"
+    text += f"\n{THICK_LINE}"
 
     bot.reply_to(message, text)
 
@@ -3467,7 +3658,7 @@ def upgrade_callback(call):
     try:
         parts = call.data.split(":")
         if len(parts) < 2:
-            bot.answer_callback_query(call.id, "❌ Ошибка")
+            bot.answer_callback_query(call.id, get_text("wrong_user"), show_alert=True)
             return
         action = parts[0].replace("upg_", "")
         owner_id = int(parts[1])
@@ -3562,6 +3753,10 @@ def _parse_trade_command(text: str):
         currency = "coins"
     elif letter in ("О", "O"):
         currency = "exp"
+    elif letter == "СН" or letter.startswith(("СНЕЖ", "СНЕЖИН")):
+        currency = "snowballs"
+    elif letter == "МД" or letter.startswith("МАНДАРИН"):
+        currency = "mandarins"
     else:
         return None
     return target_username, amount, currency
@@ -3614,6 +3809,21 @@ def _do_trade_currency(from_id: int, to_id: int, amount: int, currency: str):
         user_exp[to_id] = user_exp.get(to_id, 0) + amount
         save_exp()
         cur_label = "💎 опыт"
+    elif currency in ("snowballs", "mandarins"):
+        if not winter_enabled_for("event_enabled", from_id):
+            return False, "❄️ Зимний обмен сейчас отключён."
+        if currency == "snowballs" and not winter_enabled_for("snowballs_enabled", from_id):
+            return False, "☃️ Передача снежков отключена."
+        if currency == "mandarins" and not winter_enabled_for("mandarins_enabled", from_id):
+            return False, "🍊 Передача мандаринок отключена."
+        sender = winter_player(from_id); receiver = winter_player(to_id)
+        balance = int(sender.get(currency, 0))
+        if balance < amount:
+            return False, f"❌ Недостаточно валюты.\nУ вас: <b>{balance:,}</b>\nНужно: <b>{amount:,}</b>"
+        sender[currency] = balance - amount
+        receiver[currency] = int(receiver.get(currency, 0)) + amount
+        save_winter()
+        cur_label = "☃️ снежки" if currency == "snowballs" else "🍊 мандаринки"
     else:
         return False, "❌ Неизвестная валюта."
 
@@ -3630,13 +3840,17 @@ def trade_help_command(message):
     text = (
         f"💱 <b>ТРЕЙД</b>\n"
         f"{THICK_LINE}\n"
-        f"<b>💸 Монеты / 💎 Опыт</b>\n\n"
+        f"<b>💸 Монеты / 💎 Опыт / ☃️ Снежки / 🍊 Мандаринки</b>\n\n"
         f"<i>Ответь</i> на сообщение игрока и напиши:\n"
         f"<code>Дать 100 М</code> — 100 монет\n"
-        f"<code>Дать 100 О</code> — 100 опыта\n\n"
+        f"<code>Дать 100 О</code> — 100 опыта\n"
+        f"<code>Дать 100 СН</code> — 100 снежков\n"
+        f"<code>Дать 100 МД</code> — 100 мандаринок\n\n"
         f"Или укажи ник:\n"
         f"<code>Дать @username 100 М</code>\n"
         f"<code>Дать @username 100 О</code>\n"
+        f"<code>Дать @username 100 СН</code>\n"
+        f"<code>Дать @username 100 МД</code>\n"
         f"{THICK_LINE}\n"
         f"<b>🃏 Карточки</b>\n"
         f"<i>Ответь</i> на сообщение игрока и напиши:\n"
@@ -4637,6 +4851,37 @@ def adm_cards_back(call):
 
 # ============ РЕДАКТОР КАРТ (список) ============
 
+def show_admin_card_editor_list(chat_id: int, page: int = 0, message_id: int = None):
+    names = sorted(cards_db.keys())
+    per_page = 10
+    total_pages = max(1, (len(names) + per_page - 1) // per_page)
+    page = max(0, min(page, total_pages - 1))
+    page_names = names[page * per_page:(page + 1) * per_page]
+    markup = InlineKeyboardMarkup()
+    for name in page_names:
+        rarity = get_card_rarity(name)
+        emoji = (get_rarity(rarity) or {}).get("emoji", "❔")
+        markup.add(InlineKeyboardButton(text=f"{emoji} {name}", callback_data=f"adm_ecard:{page}:{name}"))
+    nav = []
+    if page > 0: nav.append(InlineKeyboardButton(text="◀️", callback_data=f"adm_card_editor_page:{page-1}"))
+    nav.append(InlineKeyboardButton(text=f"{page+1}/{total_pages}", callback_data="adm_noop"))
+    if page < total_pages - 1: nav.append(InlineKeyboardButton(text="▶️", callback_data=f"adm_card_editor_page:{page+1}"))
+    markup.row(*nav)
+    markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_cards_menu"))
+    text = f"✏️ <b>РЕДАКТОР КАРТ</b>\n{THICK_LINE}\nВсего: <b>{len(names)}</b> · страница <b>{page+1}/{total_pages}</b>\nВыберите карту:"
+    if message_id and safe_edit_text(chat_id, message_id, text, markup): return
+    bot.send_message(chat_id, text, reply_markup=markup)
+
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("adm_card_editor_page:"))
+def adm_card_editor_page(call):
+    if not is_admin(call.from_user.id): bot.answer_callback_query(call.id); return
+    try: page = int(call.data.split(":", 1)[1])
+    except Exception: bot.answer_callback_query(call.id, "❌ Ошибка", show_alert=True); return
+    bot.answer_callback_query(call.id)
+    show_admin_card_editor_list(call.message.chat.id, page, call.message.message_id)
+
+
 @bot.callback_query_handler(func=lambda call: call.data == "adm_edit_cards")
 def adm_edit_cards_start(call):
     if not is_admin(call.from_user.id):
@@ -4648,29 +4893,7 @@ def adm_edit_cards_start(call):
         bot.send_message(call.message.chat.id, "📭 База карт пуста.")
         return
 
-    names = sorted(cards_db.keys())
-    markup = InlineKeyboardMarkup()
-    row = []
-    for name in names:
-        rarity = get_card_rarity(name)
-        emoji = (get_rarity(rarity) or {}).get("emoji", "❔")
-        icon = get_card_media_icon(name)
-        row.append(InlineKeyboardButton(
-            text=f"{icon} {emoji} {name}",
-            callback_data=f"adm_ecard:0:{name}"
-        ))
-        if len(row) == 2:
-            markup.row(*row)
-            row = []
-    if row:
-        markup.row(*row)
-    markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_cards_menu"))
-
-    text = (
-        f"✏️ <b>РЕДАКТОР КАРТ</b>\n{THICK_LINE}\n"
-        f"Всего: <b>{len(cards_db)}</b>\n\nВыберите карту:"
-    )
-    bot.send_message(call.message.chat.id, text, reply_markup=markup)
+    show_admin_card_editor_list(call.message.chat.id, page=0)
 
 # ============ РЕДАКТОР КАРТЫ (просмотр) ============
 
@@ -9749,6 +9972,11 @@ BUTTON_KEYS = {
     "upgrade_close": "❌ Закрыть",
     "admin_close": "❌ Закрыть",
 }
+# Включаем в редактор все подписи кнопок, объявленные в настройках по умолчанию.
+BUTTON_KEYS.update({
+    key: value for key, value in DEFAULT_SETTINGS.get("buttons", {}).items()
+    if key not in BUTTON_KEYS
+})
 
 # ============ ТЕКСТЫ: СПИСОК ============
 
@@ -11065,8 +11293,17 @@ def save_auctions():
 
 
 def _active_lots() -> list:
-    result = [(lid, lot) for lid, lot in auction_lots.items() if lot.get("status") == "active"]
-    result.sort(key=lambda x: x[1].get("created_at", ""))
+    result = []
+    for lid, lot in auction_lots.items():
+        if not isinstance(lot, dict): continue
+        if str(lot.get("status", "active")).strip().lower() not in ("active", "активен"): continue
+        try:
+            if not lot.get("card_name") or not lot.get("seller_id") or int(lot.get("price", 0) or 0) <= 0: continue
+            int(lot.get("seller_id"))
+        except Exception:
+            continue
+        result.append((str(lid), lot))
+    result.sort(key=lambda x: x[1].get("created_at", ""), reverse=True)
     return result
 
 
@@ -11075,8 +11312,8 @@ def _my_lots(user_id: int) -> list:
 
 
 def _get_lot(lid: str):
-    lot = auction_lots.get(lid)
-    if not lot or lot.get("status") != "active":
+    lot = auction_lots.get(str(lid))
+    if not isinstance(lot, dict) or str(lot.get("status", "active")).strip().lower() not in ("active", "активен"):
         return None
     return lot
 
@@ -11281,7 +11518,7 @@ def auc_set_price(message):
     bot.reply_to(message,
         f"✅ <b>Лот выставлен!</b>\n{THICK_LINE}\n"
         f"🃏 <b>{escape_html(card_name)}</b>\n"
-        f"💰 Цена: <b>{price:,}</b>")
+        f"💰 Цена: <b>{price:,}</b>\n\nЛот уже добавлен в общий список аукциона.")
 
 
 # ---------- 🛒 Купить карту ----------
@@ -11298,7 +11535,9 @@ def auc_buy_list(call):
         bot.answer_callback_query(call.id, "❌ Аукцион отключён", show_alert=True); return
     bot.answer_callback_query(call.id)
 
-    lots = [(lid, lot) for lid, lot in _active_lots() if int(lot["seller_id"]) != owner_id]
+    # Показываем все активные лоты, включая собственные; свои можно просмотреть,
+    # но покупка собственного лота запрещена обработчиком карточки.
+    lots = list(_active_lots())
 
     if not lots:
         text = f"🛒 <b>КУПИТЬ КАРТУ</b>\n{THICK_LINE}\n📭 Активных лотов нет."
@@ -11353,8 +11592,7 @@ def auc_buy_view(call):
     lot = _get_lot(lid)
     if not lot:
         bot.answer_callback_query(call.id, "❌ Лот больше неактивен", show_alert=True); return
-    if int(lot["seller_id"]) == owner_id:
-        bot.answer_callback_query(call.id, "❌ Это ваш лот", show_alert=True); return
+    is_own_lot = int(lot["seller_id"]) == owner_id
     bot.answer_callback_query(call.id)
 
     card = lot["card_name"]
@@ -11380,7 +11618,9 @@ def auc_buy_view(call):
         f"{THICK_LINE}"
     )
     markup = InlineKeyboardMarkup()
-    if balance >= price:
+    if is_own_lot:
+        markup.add(InlineKeyboardButton(text="📌 Это ваш лот", callback_data="auc_noop"))
+    elif balance >= price:
         markup.add(InlineKeyboardButton(
             text=f"✅ Купить за {price:,}",
             callback_data=f"auc_buy_confirm:{owner_id}:{lid}:{page}",
