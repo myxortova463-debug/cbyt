@@ -25,7 +25,15 @@
       "status": "sold",
       "buyer_id": 5956091492,
       "sold_at": "2026-12-16T20:52:55.716283+03:00"
+    },
+    "4": {
+      "card_name": "Майнс",
+      "seller_id": 8662593482,
+      "seller_name": "Просто Даня",
+      "price": 1500,
+      "created_at": "2026-12-16T22:53:10.337062+03:00",
+      "status": "active"
     }
   },
-  "counter": 4
+  "counter": 5
 }
