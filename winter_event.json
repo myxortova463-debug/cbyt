@@ -1,0 +1,41 @@
+{
+  "players": {},
+  "boss": null,
+  "next_boss_at": 1797434432.692071,
+  "settings": {
+    "event_enabled": false,
+    "boss_enabled": false,
+    "snowballs_enabled": false,
+    "mandarins_enabled": false,
+    "tree_enabled": false,
+    "upgrades_enabled": false,
+    "snowball_rating": false,
+    "mandarin_rating": false
+  },
+  "prices": {
+    "damage": [
+      10000,
+      25000,
+      60000,
+      120000,
+      250000,
+      500000,
+      1000000,
+      2000000,
+      4000000
+    ],
+    "mandarin": [
+      25000,
+      100000
+    ],
+    "tree": [
+      5000,
+      15000,
+      40000,
+      100000
+    ]
+  },
+  "tree_images": {},
+  "boss_photo": "AgACAgIAAyEFAAT7qT64AAIGdmsigkaYpVhSNJa6_HE9VU25zbAkAAKHI2sbO50RSZ93wdPfzkQhAQADAgADeQADPQQ",
+  "texts": {}
+}
