@@ -129,7 +129,7 @@
     "next_bonus": "До следующего бонуса: {time}",
     "bonus_header": "🎁 <b>БОНУС</b>",
     "bonus_sub_msg": "Чтобы получить бонусную карточку, подпишись:\n\n{ch_status} Канал: {channel}\n{chat_status} Чат: {chat}\n\n🎁 Бонус: <b>+1 карточка</b> вне кулдауна\n⏱️ Перезарядка: <b>{cd_text}</b>",
-    "bonus_cooldown": "🚫 <b>Бонус ещё не готов!</b>\n▬▬▬▬▬▬▬▬▬▬▬▬▬▬\n<blockquote>Возвращайтесь через: {time}</blockquote>",
+    "bonus_cooldown": "🚫 <b>Бонус ещё не готов!</b>\n\n<blockquote>Возвращайтесь через: {time}</blockquote>",
     "wrong_user": "съебался с кнопки",
     "profile_header": "🖥️ ПРОФИЛЬ ИГРОКА",
     "profile_body": "🆔 Айди: {uid}\n📝 Имя: {name}{vip}\n🃏 В коллекции: [{cards}/{total}]\n💎 Опыта: {exp}\n💸 Монеток: {coins}\n⚡ Прокачка: кд {cd_lvl} | монеты {co_lvl} | опыт {ex_lvl}",
