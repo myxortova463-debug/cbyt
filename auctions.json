@@ -33,7 +33,15 @@
       "price": 1500,
       "created_at": "2026-12-16T22:53:10.337062+03:00",
       "status": "active"
+    },
+    "5": {
+      "card_name": "Renat CountryBalls",
+      "seller_id": 8662593482,
+      "seller_name": "Просто Даня",
+      "price": 1500,
+      "created_at": "2026-12-16T22:53:25.008951+03:00",
+      "status": "active"
     }
   },
-  "counter": 5
+  "counter": 6
 }
