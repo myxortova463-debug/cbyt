@@ -18,7 +18,7 @@
     "mandarins_enabled": true,
     "tree_enabled": true,
     "upgrades_enabled": true,
-    "snowball_rating": false,
+    "snowball_rating": true,
     "mandarin_rating": true
   },
   "prices": {
