@@ -18,7 +18,7 @@
     "mandarins_enabled": true,
     "tree_enabled": true,
     "upgrades_enabled": true,
-    "snowball_rating": true,
+    "snowball_rating": false,
     "mandarin_rating": true
   },
   "prices": {
@@ -42,6 +42,20 @@
       15000,
       40000,
       100000
+    ]
+  },
+  "multipliers": {
+    "tree": [
+      1.0,
+      1.05,
+      1.1,
+      1.15,
+      1.2
+    ],
+    "mandarin": [
+      1,
+      2,
+      4
     ]
   },
   "tree_images": {
