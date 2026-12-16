@@ -190,7 +190,7 @@
     "winter_not_enough_currency": "Недостаточно валюты",
     "winter_upgrade_purchased": "✅ Улучшение приобретено.",
     "winter_tree_disabled": "🎄 Ёлка отключена администрацией.",
-    "winter_tree_caption": "🎄 <b>НОВОГОДНЯЯ ЁЛКА</b>\nУровень: <b>{level}/5</b>\nБонус ко всем наградам: <b>x{multiplier:.2f}</b>",
+    "winter_tree_caption": "🎄 <b>НОВОГОДНЯЯ ЁЛКА</b>\n\nЗарабатывай снежинки и мандаринки. Улучшай её!\n\n<blockquote>Уровень: <b>{level}/5</b></blockquote>\nБонус ко всем наградам: <b>x{multiplier:.2f}</b>",
     "winter_tree_upgraded": "🎄 Ёлка улучшена до уровня <b>{level}/5</b>. Бонус: x{multiplier:.2f}",
     "winter_tree_upgrade_success": "🎄 Ёлка улучшена!",
     "winter_top_empty": "Пока нет участников рейтинга.",
