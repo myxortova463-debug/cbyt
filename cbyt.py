@@ -84,6 +84,7 @@ REPORTS_FILE         = "reports.json"
 BLOCK_HISTORY_FILE   = "block_history.json"
 CUSTOM_EVENTS_FILE   = "custom_events.json"
 DAILY_REWARDS_FILE   = "daily_rewards.json"
+WINTER_FILE          = "winter_event.json"
 
 LOGO_FILE = "logo.png"
 QR_LOGO_PERCENT = 20
@@ -194,6 +195,10 @@ def _default_texts() -> dict:
             "• /daily — Ежедневная награда и серия входов\n"
             "• /vip — Купить VIP\n"
             "• /upgrade — Прокачка\n"
+            "• /winter — Зимнее событие\n"
+            "• /winterupgrade — Зимние улучшения\n"
+            "• /tree — Новогодняя ёлка\n"
+            "• /wintertop — Зимние рейтинги\n"
             "• /trade — Трейд\n"
             "• /auction — Аукцион\n"
             "• промо #КОД — Активировать промокод\n"
@@ -302,6 +307,64 @@ def _default_texts() -> dict:
         ),
         "tech_msg_default": "🔧 Бот на технических работах. Заходите позже.",
         "whitelist_only": "🔒 <b>Бот работает только для участников белого списка.</b>",
+        # ---- WINTER EVENT ----
+        "winter_boss_announce": ("👑 <b>ПОЯВИЛСЯ ЛЕДЯНОЙ ХРАНИТЕЛЬ!</b>\n\n"
+            "❤️ Здоровье: <b>500 000 / 500 000</b>\n"
+            "⏳ Босс пробудет 3 минуты.\n"
+            "❄️ Бросайте снежки: один бросок раз в 3 секунды.\n"
+            "🎁 За каждый бросок начисляется 1 снежок валюты!"),
+        "winter_boss_defeated": "🏆 <b>ЛЕДЯНОЙ ХРАНИТЕЛЬ ПОКИНУЛ АРЕНУ!</b>",
+        "winter_boss_no_attackers": "В этот раз никто не успел атаковать босса.",
+        "winter_boss_personal_reward": "🏆 Вы заняли <b>{place}-е место</b>! Награда: 🍊 <b>{amount}</b> мандаринок.",
+        "winter_profile_header": "❄️ <b>ЗИМНЕЕ СОБЫТИЕ CBYT</b>",
+        "winter_profile_body": ("☃️ Снежки: <b>{snowballs}</b>\n"
+            "🍊 Мандаринки: <b>{mandarins}</b>\n"
+            "💥 Урон: <b>{damage}</b> · уровень {damage_level}/10\n"
+            "🍊 Множитель мандаринок: <b>x{mandarin_mult}</b> · уровень {mandarin_level}/3\n"
+            "🎄 Ёлка: <b>{tree_level}/5</b> · бонус x{tree_mult}\n"
+            "{boss_line}\n\nКоманды: /wintertop · /winterupgrade · /tree"),
+        "winter_boss_result_line": "{place}. {name} — {damage} урона · 🍊 +{amount}",
+        "winter_boss_inactive": "👑 Босс сейчас неактивен",
+        "winter_event_disabled": "❄️ Зимние механики пока выключены администрацией.",
+        "winter_boss_disabled": "Босс отключён",
+        "winter_boss_already_defeated": "Босс уже побеждён",
+        "winter_upgrade_bought_alert": "✅ Улучшение куплено!",
+        "winter_tree_upgrade_unavailable": "Улучшение недоступно",
+        "winter_tree_not_enough": "Недостаточно мандаринок",
+        "winter_tree_photo_menu": "🎄 <b>ФОТОГРАФИИ ЁЛКИ</b>\nВыберите уровень, для которого хотите загрузить или заменить изображение.",
+        "winter_photo_read_error": "❌ Не удалось прочитать фото. Попробуйте ещё раз.",
+        "winter_photo_unknown_type": "❌ Неизвестный тип изображения.",
+        "winter_photo_cancelled": "❌ Загрузка отменена.",
+        "winter_photo_retry": "📷 Отправьте именно фотографию или /cancel.",
+        "winter_photo_unknown_setting": "Неизвестная настройка",
+        "winter_settings_updated": "Настройка обновлена",
+        "winter_enabled_alert": "Зимние механики включены",
+        "winter_upgrade_prompt": "<b>Выберите улучшение:</b>",
+        "winter_top_header": "🏆 <b>ЗИМНИЕ РЕЙТИНГИ</b>",
+        "winter_top_snowballs": "☃️ <b>Снежки</b>",
+        "winter_top_mandarins": "🍊 <b>Мандаринки</b>",
+        "winter_snow_currency_disabled": "Валюта снежков отключена",
+        "winter_boss_gone": "Босс уже ушёл",
+        "winter_boss_inactive_short": "Босс сейчас неактивен.",
+        "winter_throw_wait": "⏱ Следующий бросок через {wait} сек.",
+        "winter_throw_success": "❄️ Вы бросили снежок! Урон: <b>{damage}</b> · ☃️ +{amount} снежок валюты.",
+        "winter_upgrades_disabled": "⚙️ Зимние улучшения отключены администрацией.",
+        "winter_upgrade_max": "Максимальный уровень",
+        "winter_currency_disabled": "Эта валюта отключена",
+        "winter_not_enough_currency": "Недостаточно валюты",
+        "winter_upgrade_purchased": "✅ Улучшение приобретено.",
+        "winter_tree_disabled": "🎄 Ёлка отключена администрацией.",
+        "winter_tree_caption": "🎄 <b>НОВОГОДНЯЯ ЁЛКА</b>\nУровень: <b>{level}/5</b>\nБонус ко всем наградам: <b>x{multiplier:.2f}</b>",
+        "winter_tree_upgraded": "🎄 Ёлка улучшена до уровня <b>{level}/5</b>. Бонус: x{multiplier:.2f}",
+        "winter_tree_upgrade_success": "🎄 Ёлка улучшена!",
+        "winter_tree_upgrade_unavailable": "Улучшение недоступно",
+        "winter_tree_not_enough": "Недостаточно мандаринок",
+        "winter_top_empty": "Пока нет участников рейтинга.",
+        "winter_mechanics_header": "❄️ <b>ЗИМНИЕ МЕХАНИКИ</b>\n\nПереключатели независимы. Рейтинги можно оставить включёнными даже при отключённой валюте.",
+        "winter_boss_photo_prompt": "👑 Отправьте фотографию для объявления босса. Чтобы отменить: /cancel",
+        "winter_tree_photo_prompt": "🎄 Отправьте фотографию для ёлки уровня {level}. Чтобы отменить: /cancel",
+        "winter_photo_saved_boss": "Фото объявления босса сохранено.",
+        "winter_photo_saved_tree": "Фото ёлки для уровня {level} сохранено.",
     }
 
 # ============ ДЕФОЛТНЫЕ ТЕКСТЫ КНОПОК ============
@@ -318,6 +381,11 @@ def _default_buttons() -> dict:
         "upgrade_exp": "💎 Опыт (ур. {lvl}/{max})",
         "upgrade_close": "❌ Закрыть",
         "admin_close": "❌ Закрыть",
+        "winter_throw": "❄️ Бросить снежок",
+        "winter_damage_upgrade": "💥 Урон x2 · {price} 🍊",
+        "winter_mandarin_upgrade": "🍊 Мандаринки x{multiplier} · {price} ☃️",
+        "winter_refresh": "🔄 Обновить",
+        "winter_tree_upgrade": "🎄 Улучшить до {level} уровня · {price} 🍊",
     }
 
 # ============ ДЕФОЛТНЫЕ НАСТРОЙКИ ============
@@ -384,6 +452,7 @@ chat_activity: dict = {}
 user_history: dict = {}
 daily_rewards: dict = {}
 last_activity: dict = {}
+winter_data: dict = {}
 
 # Движуха
 MOVEMENT_UNTIL = None
@@ -728,7 +797,7 @@ def load_data() -> None:
     global promo_codes, youtuber_activated_by
     global user_upgrades, upgrade_costs, chat_activity, user_history
     global whitelist_enabled, whitelist_ids, tech_mode
-    global features, blocked_users, block_history, reports, _report_counter, daily_rewards
+    global features, blocked_users, block_history, reports, _report_counter, daily_rewards, winter_data
 
     # Features
     raw = _load_file(FEATURES_FILE, {})
@@ -845,6 +914,21 @@ def load_data() -> None:
 
     raw_daily = _load_file(DAILY_REWARDS_FILE, {})
     daily_rewards = {int(k): v for k, v in raw_daily.items() if isinstance(v, dict)} if isinstance(raw_daily, dict) else {}
+
+    raw_winter = _load_file(WINTER_FILE, {})
+    winter_data = _winter_defaults()
+    if isinstance(raw_winter, dict):
+        winter_data.update(raw_winter)
+        winter_data.setdefault("players", {})
+        winter_data.setdefault("settings", _winter_defaults()["settings"].copy())
+        winter_data["settings"] = {**_winter_defaults()["settings"], **winter_data["settings"]}
+        # Однократная миграция старых сохранений: до ручного запуска
+        # администратором выключаем все зимние механики и их рейтинги.
+        if "event_enabled" not in raw_winter.get("settings", {}):
+            for winter_key in _winter_defaults()["settings"]:
+                winter_data["settings"][winter_key] = False
+        winter_data.setdefault("boss", None)
+        winter_data.setdefault("next_boss_at", (now_msk() + timedelta(hours=3)).timestamp())
 
     print(f"[LOAD] Карт: {len(cards_db)} | Админов: {len(admins)} | "
           f"Редкостей: {len(rarities)} | VIP: {len(user_vip) + len(user_vip_promos)} | "
@@ -1408,6 +1492,437 @@ def roll_reward(rarity: str) -> tuple[int, int]:
     coins = r.get("coins", [0, 0])
     return random.randint(int(exp[0]), int(exp[1])), random.randint(int(coins[0]), int(coins[1]))
 
+# ============ ЗИМНЕЕ СОБЫТИЕ CBYT ============
+
+def _winter_defaults() -> dict:
+    return {
+        "players": {},
+        "boss": None,
+        "next_boss_at": (now_msk() + timedelta(hours=3)).timestamp(),
+        "settings": {
+            # Все зимние механики выключены до ручного запуска администратором.
+            "event_enabled": False,
+            "boss_enabled": False, "snowballs_enabled": False,
+            "mandarins_enabled": False, "tree_enabled": False,
+            "upgrades_enabled": False,
+            "snowball_rating": False, "mandarin_rating": False,
+        },
+        "prices": {
+            # Урон x2 на каждом следующем уровне; цены в мандаринках.
+            "damage": [10000, 25000, 60000, 120000, 250000, 500000, 1000000, 2000000, 4000000],
+            # Уровни множителя мандаринок x2 и x4; цены в снежках.
+            "mandarin": [25000, 100000],
+            "tree": [5000, 15000, 40000, 100000],
+        },
+        "tree_images": {}, "boss_photo": None,
+        "texts": {},
+    }
+
+
+def save_winter() -> None:
+    _save(WINTER_FILE, winter_data)
+
+
+def winter_enabled(key: str) -> bool:
+    settings = winter_data.get("settings", {})
+    # Главный переключатель блокирует весь зимний функционал, даже если
+    # администратор заранее включил отдельные пункты в меню.
+    if key != "event_enabled" and not bool(settings.get("event_enabled", False)):
+        return False
+    return bool(settings.get(key, False))
+
+
+def winter_player(user_id: int) -> dict:
+    players = winter_data.setdefault("players", {})
+    key = str(int(user_id))
+    if key not in players:
+        players[key] = {"snowballs": 0, "mandarins": 0, "damage_level": 0,
+                        "mandarin_level": 0, "tree_level": 1, "last_throw": 0}
+    data = players[key]
+    data.setdefault("snowballs", 0); data.setdefault("mandarins", 0)
+    data.setdefault("damage_level", 0); data.setdefault("mandarin_level", 0)
+    data.setdefault("tree_level", 1); data.setdefault("last_throw", 0)
+    return data
+
+
+def winter_tree_mult(player: dict) -> float:
+    if not winter_enabled("tree_enabled"):
+        return 1.0
+    return 1.0 + 0.05 * max(0, min(4, int(player.get("tree_level", 1)) - 1))
+
+
+def winter_damage(player: dict) -> int:
+    return 10 * (2 ** max(0, min(9, int(player.get("damage_level", 0)))))
+
+
+def winter_mandarin_mult(player: dict) -> int:
+    return 2 ** max(0, min(2, int(player.get("mandarin_level", 0))))
+
+
+def winter_broadcast(text: str, photo: str = None, reply_markup=None) -> None:
+    for cid in list(chat_activity.keys()):
+        try:
+            chat_id = int(cid)
+            if photo:
+                bot.send_photo(chat_id, photo, caption=text, parse_mode="HTML", reply_markup=reply_markup)
+            else:
+                bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=reply_markup)
+        except Exception as exc:
+            logging.debug("[WINTER] Не удалось отправить объявление в %s: %s", cid, exc)
+
+
+def winter_boss_markup():
+    markup = InlineKeyboardMarkup()
+    markup.add(InlineKeyboardButton(text=get_button("winter_throw"), callback_data="winter_throw"))
+    return markup
+
+
+def winter_start_boss() -> None:
+    if not winter_enabled("boss_enabled"):
+        return
+    now = now_msk()
+    winter_data["boss"] = {"hp": 500000, "max_hp": 500000,
+                            "ends_at": (now + timedelta(minutes=3)).timestamp(),
+                            "damage": {}, "throws": {}, "name": "❄️ Ледяной хранитель"}
+    winter_data["next_boss_at"] = (now + timedelta(hours=3)).timestamp()
+    save_winter()
+    text = get_text("winter_boss_announce")
+    winter_broadcast(text, winter_data.get("boss_photo"), winter_boss_markup())
+
+
+def winter_finish_boss() -> None:
+    boss = winter_data.get("boss")
+    if not boss:
+        return
+    # Дерево усиливает суммарную награду снежками за все броски в этом бою.
+    if winter_enabled("snowballs_enabled"):
+        for uid_key, count in boss.get("throws", {}).items():
+            player = winter_player(int(uid_key))
+            bonus = max(0, int(int(count) * winter_tree_mult(player)) - int(count))
+            if bonus:
+                player["snowballs"] = int(player.get("snowballs", 0)) + bonus
+    ranking = sorted(((int(uid), int(dmg)) for uid, dmg in boss.get("damage", {}).items()),
+                     key=lambda x: x[1], reverse=True)
+    rewards = [1000, 750, 500, 350, 200]
+    lines = [get_text("winter_boss_defeated"), ""]
+    if ranking:
+        for place, (uid, dmg) in enumerate(ranking[:5], 1):
+            player = winter_player(uid)
+            base = rewards[place - 1]
+            mult = winter_mandarin_mult(player) if winter_enabled("mandarins_enabled") else 1
+            amount = int(base * mult * winter_tree_mult(player))
+            if winter_enabled("mandarins_enabled"):
+                player["mandarins"] = int(player.get("mandarins", 0)) + amount
+            try:
+                chat_member = bot.get_chat(uid)
+                name = escape_html(getattr(chat_member, "first_name", None) or str(uid))
+            except Exception:
+                name = f"Игрок {uid}"
+            lines.append(get_text("winter_boss_result_line").format(
+                place=place, name=name,
+                damage=f"{dmg:,}".replace(",", " "),
+                amount=f"{amount:,}".replace(",", " "),
+            ))
+            try:
+                bot.send_message(uid, get_text("winter_boss_personal_reward").format(place=place, amount=f"{amount:,}".replace(",", " ")))
+            except Exception:
+                pass
+    else:
+        lines.append(get_text("winter_boss_no_attackers"))
+    winter_data["boss"] = None
+    save_winter()
+    winter_broadcast("\n".join(lines))
+
+
+def winter_loop() -> None:
+    while True:
+        try:
+            time.sleep(2)
+            if not winter_enabled("boss_enabled"):
+                if winter_data.get("boss"):
+                    winter_data["boss"] = None
+                    save_winter()
+                continue
+            boss = winter_data.get("boss")
+            now_ts = now_msk().timestamp()
+            if boss and now_ts >= float(boss.get("ends_at", 0)):
+                winter_finish_boss()
+            elif not boss and now_ts >= float(winter_data.get("next_boss_at", now_ts + 10800)):
+                winter_start_boss()
+        except Exception:
+            logging.exception("[WINTER] Ошибка фонового цикла")
+            time.sleep(5)
+
+
+def winter_profile_text(user_id: int) -> str:
+    player = winter_player(user_id)
+    damage_lvl = int(player.get("damage_level", 0))
+    mand_lvl = int(player.get("mandarin_level", 0))
+    tree_lvl = int(player.get("tree_level", 1))
+    boss = winter_data.get("boss")
+    boss_line = (f"👑 Босс: <b>{int(boss.get('hp', 0)):,}</b> HP".replace(",", " ") if boss else get_text("winter_boss_inactive"))
+    body = get_text("winter_profile_body").format(
+        snowballs=f"{int(player.get('snowballs', 0)):,}".replace(",", " "),
+        mandarins=f"{int(player.get('mandarins', 0)):,}".replace(",", " "),
+        damage=f"{winter_damage(player):,}".replace(",", " "),
+        damage_level=damage_lvl + 1,
+        mandarin_mult=winter_mandarin_mult(player),
+        mandarin_level=mand_lvl + 1,
+        tree_level=tree_lvl,
+        tree_mult=f"{winter_tree_mult(player):.2f}",
+        boss_line=boss_line,
+    )
+    return get_text("winter_profile_header") + "\n" + THICK_LINE + "\n" + body
+
+
+@bot.message_handler(commands=["winter", "зима"])
+def winter_command(message):
+    if not is_feature_enabled("winter", message.from_user.id):
+        return
+    if not winter_enabled("event_enabled"):
+        bot.reply_to(message, get_text("winter_event_disabled"))
+        return
+    bot.reply_to(message, winter_profile_text(message.from_user.id))
+
+
+def winter_throw(user_id: int, chat_id: int, call_id: str = None):
+    if not winter_enabled("boss_enabled"):
+        if call_id: bot.answer_callback_query(call_id, get_text("winter_boss_disabled"), show_alert=True)
+        return
+    if not winter_enabled("snowballs_enabled"):
+        if call_id: bot.answer_callback_query(call_id, get_text("winter_snow_currency_disabled"), show_alert=True)
+        return
+    boss = winter_data.get("boss")
+    now_ts = now_msk().timestamp()
+    if not boss or now_ts >= float(boss.get("ends_at", 0)):
+        if call_id: bot.answer_callback_query(call_id, get_text("winter_boss_gone"), show_alert=True)
+        else: bot.send_message(chat_id, get_text("winter_boss_inactive_short"))
+        return
+    player = winter_player(user_id)
+    last = float(player.get("last_throw", 0))
+    if now_ts - last < 3:
+        wait = max(1, int(3 - (now_ts - last)))
+        if call_id: bot.answer_callback_query(call_id, get_text("winter_throw_wait").format(wait=wait), show_alert=True)
+        else: bot.send_message(chat_id, get_text("winter_throw_wait").format(wait=wait))
+        return
+    dmg = min(winter_damage(player), int(boss.get("hp", 0)))
+    if dmg <= 0:
+        if call_id: bot.answer_callback_query(call_id, get_text("winter_boss_already_defeated"), show_alert=True)
+        return
+    player["last_throw"] = now_ts
+    boss["hp"] = max(0, int(boss.get("hp", 0)) - dmg)
+    uid_key = str(user_id)
+    boss.setdefault("damage", {})[uid_key] = int(boss.setdefault("damage", {}).get(uid_key, 0)) + dmg
+    # Каждый бросок даёт ровно 1 снежок валюты. Бонус ёлки начисляется
+    # дополнительно по сумме бросков при завершении босса.
+    snow_reward = 1
+    player["snowballs"] = int(player.get("snowballs", 0)) + snow_reward
+    boss.setdefault("throws", {})[uid_key] = int(boss.setdefault("throws", {}).get(uid_key, 0)) + 1
+    save_winter()
+    if call_id: bot.answer_callback_query(call_id, f"❄️ Урон: {dmg} · +{snow_reward} снежок")
+    else: bot.send_message(chat_id, get_text("winter_throw_success").format(damage=dmg, amount=snow_reward))
+    if int(boss.get("hp", 0)) <= 0:
+        winter_finish_boss()
+
+
+@bot.message_handler(commands=["throw", "snowball"])
+def winter_throw_command(message):
+    winter_throw(message.from_user.id, message.chat.id)
+
+
+@bot.callback_query_handler(func=lambda call: call.data == "winter_throw")
+def winter_throw_callback(call):
+    winter_throw(call.from_user.id, call.message.chat.id, call.id)
+
+
+@bot.message_handler(commands=["winterupgrade", "winterup"])
+def winter_upgrade_command(message):
+    uid = message.from_user.id
+    player = winter_player(uid)
+    if not winter_enabled("upgrades_enabled"):
+        bot.reply_to(message, get_text("winter_upgrades_disabled")); return
+    markup = InlineKeyboardMarkup()
+    if winter_enabled("snowballs_enabled") and int(player.get("damage_level", 0)) < 9:
+        idx = int(player["damage_level"])
+        cost = winter_data.get("prices", {}).get("damage", _winter_defaults()["prices"]["damage"])[idx]
+        markup.add(InlineKeyboardButton(text=get_button("winter_damage_upgrade", price=f"{cost:,}".replace(",", " ")), callback_data="winter_up_damage"))
+    if winter_enabled("snowballs_enabled") and int(player.get("mandarin_level", 0)) < 2:
+        idx = int(player["mandarin_level"])
+        cost = winter_data.get("prices", {}).get("mandarin", [25000,100000])[idx]
+        markup.add(InlineKeyboardButton(text=get_button("winter_mandarin_upgrade", multiplier=2 ** (idx+1), price=f"{cost:,}".replace(",", " ")), callback_data="winter_up_mandarin"))
+    markup.add(InlineKeyboardButton(text=get_button("winter_refresh"), callback_data="winter_up_refresh"))
+    bot.reply_to(message, winter_profile_text(uid) + "\n\n" + get_text("winter_upgrade_prompt"), reply_markup=markup)
+
+
+@bot.callback_query_handler(func=lambda call: call.data in {"winter_up_damage", "winter_up_mandarin", "winter_up_refresh"})
+def winter_upgrade_callback(call):
+    uid = call.from_user.id
+    player = winter_player(uid)
+    if call.data == "winter_up_refresh":
+        bot.answer_callback_query(call.id); return
+    if not winter_enabled("upgrades_enabled"):
+        bot.answer_callback_query(call.id, get_text("winter_upgrades_disabled"), show_alert=True); return
+    if call.data == "winter_up_damage":
+        level = int(player.get("damage_level", 0)); costs = winter_data.get("prices", {}).get("damage", _winter_defaults()["prices"]["damage"])
+        if level >= 9: bot.answer_callback_query(call.id, get_text("winter_upgrade_max"), show_alert=True); return
+        cost = int(costs[level]); currency = "mandarins"
+    else:
+        level = int(player.get("mandarin_level", 0)); costs = winter_data.get("prices", {}).get("mandarin", [25000,100000])
+        if level >= 2: bot.answer_callback_query(call.id, get_text("winter_upgrade_max"), show_alert=True); return
+        cost = int(costs[level]); currency = "snowballs"
+    if not winter_enabled("snowballs_enabled") or (currency == "mandarins" and not winter_enabled("mandarins_enabled")):
+        bot.answer_callback_query(call.id, get_text("winter_currency_disabled"), show_alert=True); return
+    if int(player.get(currency, 0)) < cost:
+        bot.answer_callback_query(call.id, get_text("winter_not_enough_currency"), show_alert=True); return
+    player[currency] = int(player[currency]) - cost
+    if currency == "mandarins": player["damage_level"] = level + 1
+    else: player["mandarin_level"] = level + 1
+    save_winter(); bot.answer_callback_query(call.id, get_text("winter_upgrade_bought_alert"))
+    try: bot.edit_message_text(winter_profile_text(uid) + "\n\n" + get_text("winter_upgrade_purchased"), call.message.chat.id, call.message.message_id, parse_mode="HTML")
+    except Exception: pass
+
+
+@bot.message_handler(commands=["tree"])
+def winter_tree_command(message):
+    uid = message.from_user.id; player = winter_player(uid)
+    if not winter_enabled("tree_enabled"):
+        bot.reply_to(message, get_text("winter_tree_disabled")); return
+    lvl = int(player.get("tree_level", 1)); markup = InlineKeyboardMarkup()
+    if lvl < 5:
+        costs = winter_data.get("prices", {}).get("tree", [5000,15000,40000,100000])
+        markup.add(InlineKeyboardButton(text=get_button("winter_tree_upgrade", level=lvl+1, price=f"{costs[lvl-1]:,}".replace(",", " ")), callback_data="winter_tree_upgrade"))
+    caption = get_text("winter_tree_caption").format(level=lvl, multiplier=winter_tree_mult(player))
+    photo = winter_data.get("tree_images", {}).get(str(lvl))
+    if photo:
+        bot.send_photo(message.chat.id, photo, caption=caption, parse_mode="HTML", reply_markup=markup, reply_to_message_id=message.message_id)
+    else:
+        bot.reply_to(message, caption, reply_markup=markup)
+
+
+@bot.callback_query_handler(func=lambda call: call.data == "winter_tree_upgrade")
+def winter_tree_upgrade(call):
+    player = winter_player(call.from_user.id); lvl = int(player.get("tree_level", 1))
+    if not winter_enabled("tree_enabled") or lvl >= 5:
+        bot.answer_callback_query(call.id, get_text("winter_tree_upgrade_unavailable"), show_alert=True); return
+    costs = winter_data.get("prices", {}).get("tree", [5000,15000,40000,100000]); cost = int(costs[lvl-1])
+    if not winter_enabled("mandarins_enabled") or int(player.get("mandarins", 0)) < cost:
+        bot.answer_callback_query(call.id, get_text("winter_tree_not_enough"), show_alert=True); return
+    player["mandarins"] = int(player["mandarins"]) - cost; player["tree_level"] = lvl + 1
+    save_winter(); bot.answer_callback_query(call.id, get_text("winter_tree_upgrade_success"))
+    try: bot.edit_message_text(get_text("winter_tree_upgraded").format(level=lvl+1, multiplier=winter_tree_mult(player)), call.message.chat.id, call.message.message_id, parse_mode="HTML")
+    except Exception: pass
+
+
+@bot.message_handler(commands=["wintertop"])
+def winter_top_command(message):
+    if not winter_enabled("event_enabled"):
+        bot.reply_to(message, get_text("winter_event_disabled"))
+        return
+    lines = [get_text("winter_top_header"), ""]
+    players = winter_data.get("players", {})
+    if winter_enabled("snowball_rating"):
+        lines.append(get_text("winter_top_snowballs"))
+        for i, (uid, d) in enumerate(sorted(players.items(), key=lambda x: int(x[1].get("snowballs",0)), reverse=True)[:10], 1):
+            lines.append(f"{i}. <code>{uid}</code> — {int(d.get('snowballs',0)):,}".replace(",", " "))
+    if winter_enabled("mandarin_rating"):
+        lines.append("\n" + get_text("winter_top_mandarins"))
+        for i, (uid, d) in enumerate(sorted(players.items(), key=lambda x: int(x[1].get("mandarins",0)), reverse=True)[:10], 1):
+            lines.append(f"{i}. <code>{uid}</code> — {int(d.get('mandarins',0)):,}".replace(",", " "))
+    bot.reply_to(message, "\n".join(lines))
+
+
+@bot.callback_query_handler(func=lambda call: call.data == "adm_winter_menu")
+def adm_winter_menu(call):
+    if not is_admin(call.from_user.id): bot.answer_callback_query(call.id); return
+    bot.answer_callback_query(call.id)
+    st = winter_data.setdefault("settings", _winter_defaults()["settings"].copy())
+    labels = [("event_enabled","❄️ Все зимние механики"),("snowballs_enabled","☃️ Валюта снежков"),("mandarins_enabled","🍊 Валюта мандаринок"),("boss_enabled","👑 Босс"),("upgrades_enabled","⚒ Зимний апгрейд"),("snowball_rating","🏆 Рейтинг снежков"),("mandarin_rating","🏆 Рейтинг мандаринок"),("tree_enabled","🎄 Ёлка")]
+    markup = InlineKeyboardMarkup()
+    for key,label in labels:
+        markup.add(InlineKeyboardButton(text=("✅ " if st.get(key,True) else "❌ ")+label, callback_data="adm_winter_toggle:"+key))
+    markup.add(InlineKeyboardButton(text="🖼 Фото босса", callback_data="adm_winter_photo:boss"))
+    markup.add(InlineKeyboardButton(text="🎄 Фото уровней ёлки", callback_data="adm_winter_tree_photos"))
+    markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_features"))
+    text = get_text("winter_mechanics_header")
+    safe_edit_text(call.message.chat.id, call.message.message_id, text, markup)
+
+
+@bot.callback_query_handler(func=lambda call: call.data == "adm_winter_tree_photos")
+def adm_winter_tree_photos(call):
+    if not is_admin(call.from_user.id): bot.answer_callback_query(call.id); return
+    bot.answer_callback_query(call.id)
+    markup = InlineKeyboardMarkup()
+    for level in range(1, 6):
+        exists = bool(winter_data.get("tree_images", {}).get(str(level)))
+        markup.add(InlineKeyboardButton(text=f"{'✅' if exists else '➕'} Уровень {level}", callback_data=f"adm_winter_photo:tree:{level}"))
+    markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_winter_menu"))
+    safe_edit_text(call.message.chat.id, call.message.message_id, get_text("winter_tree_photo_menu"), markup)
+
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("adm_winter_photo:"))
+def adm_winter_photo_start(call):
+    if not is_admin(call.from_user.id): bot.answer_callback_query(call.id); return
+    parts = call.data.split(":")
+    if len(parts) == 2 and parts[1] == "boss":
+        set_state(call.from_user.id, "adm_winter_photo", target="boss")
+        prompt = get_text("winter_boss_photo_prompt")
+    elif len(parts) == 3 and parts[1] == "tree" and parts[2].isdigit() and 1 <= int(parts[2]) <= 5:
+        set_state(call.from_user.id, "adm_winter_photo", target="tree", level=int(parts[2]))
+        prompt = get_text("winter_tree_photo_prompt").format(level=parts[2])
+    else:
+        bot.answer_callback_query(call.id, get_text("winter_photo_unknown_setting"), show_alert=True); return
+    bot.answer_callback_query(call.id)
+    bot.send_message(call.message.chat.id, prompt)
+
+
+@bot.message_handler(content_types=['photo'], func=check_state("adm_winter_photo"))
+def adm_winter_photo_receive(message):
+    uid = message.from_user.id
+    if not is_admin(uid): clear_state(uid); return
+    state = user_states.get(uid, {})
+    target = state.get("target")
+    if not message.photo:
+        bot.reply_to(message, get_text("winter_photo_read_error")); return
+    file_id = message.photo[-1].file_id
+    if target == "boss":
+        winter_data["boss_photo"] = file_id
+        done = get_text("winter_photo_saved_boss")
+    elif target == "tree":
+        level = int(state.get("level", 1))
+        winter_data.setdefault("tree_images", {})[str(level)] = file_id
+        done = get_text("winter_photo_saved_tree").format(level=level)
+    else:
+        bot.reply_to(message, get_text("winter_photo_unknown_type")); clear_state(uid); return
+    save_winter(); clear_state(uid)
+    bot.reply_to(message, "✅ " + done)
+
+
+@bot.message_handler(func=check_state("adm_winter_photo"))
+def adm_winter_photo_cancel_or_retry(message):
+    if (message.text or "").strip().lower() == "/cancel":
+        clear_state(message.from_user.id); bot.reply_to(message, get_text("winter_photo_cancelled"))
+    else:
+        bot.reply_to(message, get_text("winter_photo_retry"))
+
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("adm_winter_toggle:"))
+def adm_winter_toggle(call):
+    if not is_admin(call.from_user.id): bot.answer_callback_query(call.id); return
+    key = call.data.split(":",1)[1]
+    if key not in _winter_defaults()["settings"]:
+        bot.answer_callback_query(call.id,"Неизвестная настройка",show_alert=True); return
+    st = winter_data.setdefault("settings", _winter_defaults()["settings"].copy())
+    st[key] = not bool(st.get(key, False))
+    if key == "event_enabled" and not st[key]:
+        # При выключении главного переключателя текущий босс сразу прекращается.
+        winter_data["boss"] = None
+    save_winter()
+    bot.answer_callback_query(call.id, get_text("winter_enabled_alert") if key == "event_enabled" and st[key] else get_text("winter_settings_updated"))
+    # Перерисовываем меню
+    class _Call: pass
+    adm_winter_menu(call)
+
+
 # ============ ИВЕНТЫ ============
 
 WINTER_EVENT_ID = "cbg_winter_season_2026"
@@ -1425,7 +1940,7 @@ def ensure_winter_season_event() -> None:
         return
     events.append({
         "id": WINTER_EVENT_ID,
-        "name": "❄️ Зимний вайп CBG",
+        "name": "❄️ Зимний сезон CBYT",
         "description": "Новый зимний сезон! Снежные бонусы для всех игроков. Постоянные коллекции и балансы сохранены.",
         "until": until.isoformat(),
         "buffs": {"exp_mult": 1.5, "coins_mult": 1.5, "rare_chance_mult": 1.25},
@@ -7808,35 +8323,52 @@ def mod_reason_input(message):
 
 # ============ РАЗБЛОКИРОВКА ============
 
+MOD_USERS_PER_PAGE = 8
+
 @bot.callback_query_handler(func=lambda call: call.data == "mod_unblock")
 def mod_unblock_start(call):
     if not is_admin(call.from_user.id):
-        bot.answer_callback_query(call.id)
-        return
+        bot.answer_callback_query(call.id); return
+    bot.answer_callback_query(call.id)
+    show_unblock_page(call.message.chat.id, 0, call.message.message_id)
+
+
+def show_unblock_page(chat_id: int, page: int = 0, message_id: int = None):
+    users = sorted(blocked_users.keys(), key=lambda x: int(x))
+    markup = InlineKeyboardMarkup()
+    if not users:
+        text = f"✅ <b>Разблокировать</b>\n{THICK_LINE}\n📭 Список пуст."
+    else:
+        total_pages = max(1, (len(users) + MOD_USERS_PER_PAGE - 1) // MOD_USERS_PER_PAGE)
+        page = max(0, min(int(page), total_pages - 1))
+        for uid in users[page*MOD_USERS_PER_PAGE:(page+1)*MOD_USERS_PER_PAGE]:
+            try:
+                ch = bot.get_chat(uid); name = ch.first_name or f"ID {uid}"
+            except Exception:
+                name = f"ID {uid}"
+            reason = get_block_reason(uid)
+            markup.add(InlineKeyboardButton(text=f"✅ {name} — {reason[:20]}", callback_data=f"mod_unblock_do:{uid}"))
+        nav=[]
+        if page > 0: nav.append(InlineKeyboardButton(text="◀️", callback_data=f"mod_unblock_page:{page-1}"))
+        nav.append(InlineKeyboardButton(text=f"{page+1}/{total_pages}", callback_data="mod_page_noop"))
+        if page < total_pages-1: nav.append(InlineKeyboardButton(text="▶️", callback_data=f"mod_unblock_page:{page+1}"))
+        markup.row(*nav)
+        text = f"✅ <b>Разблокировать</b>\n{THICK_LINE}\nВсего: <b>{len(users)}</b> · Страница: <b>{page+1}/{total_pages}</b>\nНажмите на игрока:"
+    markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_moder_menu"))
+    if message_id and safe_edit_text(chat_id, message_id, text, markup): return
+    bot.send_message(chat_id, text, reply_markup=markup)
+
+@bot.callback_query_handler(func=lambda call: call.data == "mod_page_noop")
+def mod_page_noop(call):
     bot.answer_callback_query(call.id)
 
-    if not blocked_users:
-        bot.answer_callback_query(call.id, "📭 Список пуст", show_alert=True)
-        return
-
-    markup = InlineKeyboardMarkup()
-    for uid in list(blocked_users.keys())[:20]:
-        try:
-            ch = bot.get_chat(uid)
-            name = ch.first_name or f"ID {uid}"
-        except Exception:
-            name = f"ID {uid}"
-        reason = get_block_reason(uid)
-        markup.add(InlineKeyboardButton(
-            text=f"✅ {name} — {reason[:20]}",
-            callback_data=f"mod_unblock_do:{uid}",
-        ))
-    markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_moder_menu"))
-
-    bot.send_message(call.message.chat.id,
-        f"✅ <b>Разблокировать</b>\n{THICK_LINE}\nНажмите на игрока:",
-        reply_markup=markup)
-
+@bot.callback_query_handler(func=lambda call: call.data.startswith("mod_unblock_page:"))
+def mod_unblock_page(call):
+    if not is_admin(call.from_user.id): bot.answer_callback_query(call.id); return
+    try: page=int(call.data.split(":",1)[1])
+    except (TypeError,ValueError): bot.answer_callback_query(call.id,"Некорректная страница",show_alert=True); return
+    bot.answer_callback_query(call.id)
+    show_unblock_page(call.message.chat.id,page,call.message.message_id)
 
 @bot.callback_query_handler(func=lambda call: call.data.startswith("mod_unblock_do:"))
 def mod_unblock_do(call):
@@ -7871,79 +8403,84 @@ def mod_unblock_do(call):
 
 @bot.callback_query_handler(func=lambda call: call.data == "mod_blocked_list")
 def mod_blocked_list(call):
-    if not is_admin(call.from_user.id):
-        bot.answer_callback_query(call.id)
-        return
+    if not is_admin(call.from_user.id): bot.answer_callback_query(call.id); return
     bot.answer_callback_query(call.id)
+    show_blocked_users_page(call.message.chat.id, 0, call.message.message_id)
 
-    if not blocked_users:
-        bot.answer_callback_query(call.id, "📭 Список пуст", show_alert=True)
-        return
 
-    lines = []
-    for uid, data in list(blocked_users.items())[:30]:
+def show_blocked_users_page(chat_id: int, page: int = 0, message_id: int = None):
+    users = sorted(blocked_users.items(), key=lambda x: int(x[0]))
+    total_pages = max(1, (len(users) + MOD_USERS_PER_PAGE - 1) // MOD_USERS_PER_PAGE)
+    page = max(0, min(int(page), total_pages - 1))
+    selected = users[page*MOD_USERS_PER_PAGE:(page+1)*MOD_USERS_PER_PAGE]
+    lines=[]
+    for uid,data in selected:
         try:
-            ch = bot.get_chat(uid)
-            name = ch.first_name or f"ID {uid}"
-        except Exception:
-            name = f"ID {uid}"
-        reason = data.get("reason") or "без причины"
-        until = data.get("until")
-        until_text = ""
+            ch=bot.get_chat(uid); name=ch.first_name or f"ID {uid}"
+        except Exception: name=f"ID {uid}"
+        reason=data.get("reason") or "без причины"
+        until=data.get("until"); until_text=""
         if until:
-            try:
-                until_text = f" | до {parse_dt(until).strftime('%d.%m %H:%M')}"
-            except Exception:
-                pass
+            try: until_text=f" | до {parse_dt(until).strftime('%d.%m %H:%M')}"
+            except Exception: pass
         lines.append(f"• <b>{escape_html(name)}</b> — {escape_html(reason)}{until_text}")
+    text=(f"📋 <b>ЗАБЛОКИРОВАННЫЕ</b>\n{THICK_LINE}\n"
+          f"Всего: <b>{len(users)}</b> · Страница: <b>{page+1}/{total_pages}</b>\n\n"
+          + ("\n".join(lines) if lines else "📭 Список пуст."))
+    markup=InlineKeyboardMarkup(); nav=[]
+    if page>0: nav.append(InlineKeyboardButton(text="◀️",callback_data=f"mod_blocked_page:{page-1}"))
+    nav.append(InlineKeyboardButton(text=f"{page+1}/{total_pages}",callback_data="mod_page_noop"))
+    if page<total_pages-1: nav.append(InlineKeyboardButton(text="▶️",callback_data=f"mod_blocked_page:{page+1}"))
+    markup.row(*nav); markup.add(InlineKeyboardButton(text="🔙 Назад",callback_data="adm_moder_menu"))
+    if message_id and safe_edit_text(chat_id,message_id,text,markup): return
+    bot.send_message(chat_id,text,reply_markup=markup)
 
-    text = (
-        f"📋 <b>ЗАБЛОКИРОВАННЫЕ</b>\n"
-        f"{THICK_LINE}\n"
-        + "\n".join(lines) +
-        f"\n{THICK_LINE}\nВсего: <b>{len(blocked_users)}</b>"
-    )
-    if len(text) > 4000:
-        text = text[:4000] + "\n\n<i>...обрезано</i>"
-
-    markup = InlineKeyboardMarkup()
-    markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_moder_menu"))
-    bot.send_message(call.message.chat.id, text, reply_markup=markup)
+@bot.callback_query_handler(func=lambda call: call.data.startswith("mod_blocked_page:"))
+def mod_blocked_page(call):
+    if not is_admin(call.from_user.id): bot.answer_callback_query(call.id); return
+    try: page=int(call.data.split(":",1)[1])
+    except (TypeError,ValueError): bot.answer_callback_query(call.id,"Некорректная страница",show_alert=True); return
+    bot.answer_callback_query(call.id)
+    show_blocked_users_page(call.message.chat.id,page,call.message.message_id)
 
 # ============ ЖАЛОБЫ ============
 
+REPORTS_PER_PAGE = 8
+
 @bot.callback_query_handler(func=lambda call: call.data == "mod_reports")
 def mod_reports(call):
-    if not is_admin(call.from_user.id):
-        bot.answer_callback_query(call.id)
-        return
+    if not is_admin(call.from_user.id): bot.answer_callback_query(call.id); return
     bot.answer_callback_query(call.id)
+    show_reports_page(call.message.chat.id, 0, call.message.message_id)
 
-    open_list = [r for r in reports if r.get("status") == "open"]
-    if not open_list:
-        bot.answer_callback_query(call.id, "📭 Открытых жалоб нет", show_alert=True)
-        return
 
-    markup = InlineKeyboardMarkup()
-    for r in open_list[:10]:
-        rid = r.get("id")
-        target = r.get("target")
+def show_reports_page(chat_id: int, page: int = 0, message_id: int = None):
+    open_list = sorted([r for r in reports if r.get("status") == "open"], key=lambda r: int(r.get("id",0)))
+    total_pages=max(1,(len(open_list)+REPORTS_PER_PAGE-1)//REPORTS_PER_PAGE)
+    page=max(0,min(int(page),total_pages-1))
+    markup=InlineKeyboardMarkup()
+    for r in open_list[page*REPORTS_PER_PAGE:(page+1)*REPORTS_PER_PAGE]:
+        rid=r.get("id"); target=r.get("target")
         try:
-            ch = bot.get_chat(target)
-            target_name = ch.first_name or f"ID {target}"
-        except Exception:
-            target_name = f"ID {target}"
-        markup.add(InlineKeyboardButton(
-            text=f"#{rid} → {target_name}: {r.get('reason', '')[:20]}",
-            callback_data=f"report_view:{rid}",
-        ))
-    markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_moder_menu"))
+            ch=bot.get_chat(target); target_name=ch.first_name or f"ID {target}"
+        except Exception: target_name=f"ID {target}"
+        markup.add(InlineKeyboardButton(text=f"#{rid} → {target_name}: {r.get('reason','')[:20]}",callback_data=f"report_view:{rid}"))
+    nav=[]
+    if page>0: nav.append(InlineKeyboardButton(text="◀️",callback_data=f"mod_reports_page:{page-1}"))
+    nav.append(InlineKeyboardButton(text=f"{page+1}/{total_pages}",callback_data="mod_page_noop"))
+    if page<total_pages-1: nav.append(InlineKeyboardButton(text="▶️",callback_data=f"mod_reports_page:{page+1}"))
+    markup.row(*nav); markup.add(InlineKeyboardButton(text="🔙 Назад",callback_data="adm_moder_menu"))
+    text=f"⚠️ <b>ЖАЛОБЫ</b>\n{THICK_LINE}\nОткрытых: <b>{len(open_list)}</b> · Страница: <b>{page+1}/{total_pages}</b>\nВыберите жалобу:"
+    if message_id and safe_edit_text(chat_id,message_id,text,markup): return
+    bot.send_message(chat_id,text,reply_markup=markup)
 
-    bot.send_message(call.message.chat.id,
-        f"⚠️ <b>ЖАЛОБЫ</b>\n{THICK_LINE}\n"
-        f"Открытых: <b>{len(open_list)}</b>\nВыберите:",
-        reply_markup=markup)
-
+@bot.callback_query_handler(func=lambda call: call.data.startswith("mod_reports_page:"))
+def mod_reports_page(call):
+    if not is_admin(call.from_user.id): bot.answer_callback_query(call.id); return
+    try: page=int(call.data.split(":",1)[1])
+    except (TypeError,ValueError): bot.answer_callback_query(call.id,"Некорректная страница",show_alert=True); return
+    bot.answer_callback_query(call.id)
+    show_reports_page(call.message.chat.id,page,call.message.message_id)
 
 @bot.callback_query_handler(func=lambda call: call.data.startswith("report_view:"))
 def report_view(call):
@@ -8289,40 +8826,64 @@ def wl_add_start(call):
         f"Введите ID пользователя:\n\n<i>Отмена: /cancel</i>")
 
 
+WL_PER_PAGE = 10
+
+def show_whitelist_page(chat_id: int, page: int = 0, message_id: int = None):
+    ids = sorted(whitelist_ids)
+    if not ids:
+        text = f"📋 <b>ID В БЕЛОМ СПИСКЕ</b>\n{THICK_LINE}\n📭 Список пуст."
+        markup = InlineKeyboardMarkup()
+        markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_wl_menu"))
+    else:
+        total_pages = max(1, (len(ids) + WL_PER_PAGE - 1) // WL_PER_PAGE)
+        page = max(0, min(int(page), total_pages - 1))
+        page_ids = ids[page * WL_PER_PAGE:(page + 1) * WL_PER_PAGE]
+        markup = InlineKeyboardMarkup()
+        for uid in page_ids:
+            try:
+                ch = bot.get_chat(uid)
+                name = ch.first_name or f"ID {uid}"
+            except Exception:
+                name = f"ID {uid}"
+            markup.add(InlineKeyboardButton(text=f"🗑 {name} ({uid})", callback_data=f"wl_rm:{uid}"))
+        nav = []
+        if page > 0:
+            nav.append(InlineKeyboardButton(text="◀️", callback_data=f"wl_list_page:{page-1}"))
+        nav.append(InlineKeyboardButton(text=f"{page+1}/{total_pages}", callback_data="wl_list_noop"))
+        if page < total_pages - 1:
+            nav.append(InlineKeyboardButton(text="▶️", callback_data=f"wl_list_page:{page+1}"))
+        markup.row(*nav)
+        markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_wl_menu"))
+        text = (f"📋 <b>ID В БЕЛОМ СПИСКЕ</b>\n{THICK_LINE}\n"
+                f"Всего: <b>{len(ids)}</b> · Страница: <b>{page+1}/{total_pages}</b>\n"
+                f"Нажмите на ID, чтобы удалить:")
+    if message_id and safe_edit_text(chat_id, message_id, text, markup):
+        return
+    bot.send_message(chat_id, text, reply_markup=markup)
+
+@bot.callback_query_handler(func=lambda call: call.data == "wl_list_noop")
+def wl_list_noop(call):
+    bot.answer_callback_query(call.id)
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("wl_list_page:"))
+def wl_list_page(call):
+    if not is_admin(call.from_user.id):
+        bot.answer_callback_query(call.id); return
+    try:
+        page = int(call.data.split(":", 1)[1])
+    except (TypeError, ValueError):
+        bot.answer_callback_query(call.id, "Некорректная страница", show_alert=True); return
+    bot.answer_callback_query(call.id)
+    show_whitelist_page(call.message.chat.id, page, call.message.message_id)
+
 @bot.callback_query_handler(func=lambda call: call.data == "wl_remove")
 def wl_remove(call):
     if not is_admin(call.from_user.id):
-        bot.answer_callback_query(call.id)
-        return
-    bot.answer_callback_query(call.id)
-
+        bot.answer_callback_query(call.id); return
     if not is_feature_enabled("whitelist"):
-        bot.answer_callback_query(call.id, "❌ Механика выключена", show_alert=True)
-        return
-
-    if not whitelist_ids:
-        bot.answer_callback_query(call.id, "📭 Список пуст", show_alert=True)
-        return
-
-    markup = InlineKeyboardMarkup()
-    for uid in sorted(whitelist_ids):
-        try:
-            ch = bot.get_chat(uid)
-            name = ch.first_name or f"ID {uid}"
-        except Exception:
-            name = f"ID {uid}"
-        markup.add(InlineKeyboardButton(
-            text=f"🗑 {name} ({uid})",
-            callback_data=f"wl_rm:{uid}",
-        ))
-    markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_wl_menu"))
-
-    text = (
-        f"📋 <b>ID В БЕЛОМ СПИСКЕ</b>\n{THICK_LINE}\n"
-        f"Нажмите, чтобы удалить:"
-    )
-    if not safe_edit_text(call.message.chat.id, call.message.message_id, text, markup):
-        bot.send_message(call.message.chat.id, text, reply_markup=markup)
+        bot.answer_callback_query(call.id, "❌ Механика выключена", show_alert=True); return
+    bot.answer_callback_query(call.id)
+    show_whitelist_page(call.message.chat.id, 0, call.message.message_id)
 
 
 @bot.callback_query_handler(func=lambda call: call.data.startswith("wl_rm:"))
@@ -8487,6 +9048,7 @@ def show_admin_features_page(chat_id: int, page: int = 0, message_id: int = None
     if page < total_pages - 1:
         nav.append(InlineKeyboardButton(text="▶️", callback_data=f"adm_features_page:{page + 1}"))
     markup.row(*nav)
+    markup.add(InlineKeyboardButton(text="❄️ Зимние механики", callback_data="adm_winter_menu"))
     markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_back"))
     text = (
         f"⚙️ <b>МЕХАНИКИ</b>\n{THICK_LINE}\n"
@@ -9165,6 +9727,14 @@ TEXT_KEYS = {
     "top_header": "Заголовок топа",
     "event_banner": "Баннер ивента",
 }
+
+# Автоматически включаем в редактор каждый текст из DEFAULT_SETTINGS, чтобы новые
+# сообщения не оставались недоступными для администратора.
+TEXT_KEYS.update({
+    key: f"Дополнительный текст: {key}"
+    for key in DEFAULT_SETTINGS.get("texts", {})
+    if key not in TEXT_KEYS
+})
 
 BUTTON_KEYS = {
     "bonus_button": "🎁 Бонус",
@@ -11108,6 +11678,7 @@ def main():
     threading.Thread(target=history_save_loop, daemon=True).start()
     threading.Thread(target=blocked_expiry_loop, daemon=True).start()
     threading.Thread(target=events_cleanup_loop, daemon=True).start()
+    threading.Thread(target=winter_loop, name="winter-event-loop", daemon=True).start()
 
     # Статистика при запуске
     print(f"\n{'='*50}")
