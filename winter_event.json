@@ -13,9 +13,9 @@
   "next_boss_at": 1797434432.692071,
   "settings": {
     "event_enabled": true,
-    "boss_enabled": false,
+    "boss_enabled": true,
     "snowballs_enabled": false,
-    "mandarins_enabled": false,
+    "mandarins_enabled": true,
     "tree_enabled": true,
     "upgrades_enabled": true,
     "snowball_rating": true,
