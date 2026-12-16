@@ -530,7 +530,10 @@ def get_state(user_id: int) -> str:
     return user_states.get(user_id, {}).get("state", "")
 
 def get_state_data(user_id: int) -> dict:
-    return user_states.get(user_id, {})
+    # Не возвращаем служебное поле state: его повторная передача в
+    # set_state(..., **get_state_data(...)) вызывала TypeError
+    # "multiple values for argument 'state'" и обрывала создание промокода.
+    return {k: v for k, v in user_states.get(user_id, {}).items() if k != "state"}
 
 def update_state_data(user_id: int, **data):
     if user_id in user_states:
@@ -933,7 +936,13 @@ def load_data() -> None:
             for winter_key in _winter_defaults()["settings"]:
                 winter_data["settings"][winter_key] = False
         winter_data.setdefault("boss", None)
-        winter_data.setdefault("next_boss_at", (now_msk() + timedelta(hours=3)).timestamp())
+        winter_data.setdefault("next_boss_at", (now_msk() + timedelta(minutes=30)).timestamp())
+        # Старые версии назначали следующего босса через 3 часа.
+        # Переводим только слишком дальний таймер на новый интервал.
+        _boss_now_ts = now_msk().timestamp()
+        _next_boss_ts = float(winter_data.get("next_boss_at") or 0)
+        if _next_boss_ts > _boss_now_ts + 30 * 60:
+            winter_data["next_boss_at"] = _boss_now_ts + 30 * 60
 
     print(f"[LOAD] Карт: {len(cards_db)} | Админов: {len(admins)} | "
           f"Редкостей: {len(rarities)} | VIP: {len(user_vip) + len(user_vip_promos)} | "
@@ -1503,7 +1512,7 @@ def _winter_defaults() -> dict:
     return {
         "players": {},
         "boss": None,
-        "next_boss_at": (now_msk() + timedelta(hours=3)).timestamp(),
+        "next_boss_at": (now_msk() + timedelta(minutes=30)).timestamp(),
         "settings": {
             # Все зимние механики выключены до ручного запуска администратором.
             "event_enabled": False,
@@ -1593,17 +1602,22 @@ def winter_boss_markup():
     return markup
 
 
-def winter_start_boss() -> None:
+def winter_start_boss(manual: bool = False) -> bool:
     if not winter_enabled("boss_enabled"):
-        return
+        return False
+    if winter_data.get("boss"):
+        return False
     now = now_msk()
     winter_data["boss"] = {"hp": 500000, "max_hp": 500000,
                             "ends_at": (now + timedelta(minutes=3)).timestamp(),
                             "damage": {}, "throws": {}, "name": "❄️ Ледяной хранитель"}
-    winter_data["next_boss_at"] = (now + timedelta(hours=3)).timestamp()
+    # Следующий автоматический запуск — через 30 минут от текущего старта.
+    # Ручной запуск администратора также сбрасывает этот таймер.
+    winter_data["next_boss_at"] = (now + timedelta(minutes=30)).timestamp()
     save_winter()
     text = get_text("winter_boss_announce")
     winter_broadcast(text, winter_data.get("boss_photo"), winter_boss_markup())
+    return True
 
 
 def winter_finish_boss() -> None:
@@ -1669,7 +1683,7 @@ def winter_loop() -> None:
             now_ts = now_msk().timestamp()
             if boss and now_ts >= float(boss.get("ends_at", 0)):
                 winter_finish_boss()
-            elif not boss and now_ts >= float(winter_data.get("next_boss_at", now_ts + 10800)):
+            elif not boss and now_ts >= float(winter_data.get("next_boss_at", now_ts + 1800)):
                 winter_start_boss()
         except Exception:
             logging.exception("[WINTER] Ошибка фонового цикла")
@@ -1868,6 +1882,7 @@ def adm_winter_menu(call):
     markup = InlineKeyboardMarkup()
     for key,label in labels:
         markup.add(InlineKeyboardButton(text=("✅ " if st.get(key,True) else "❌ ")+label, callback_data="adm_winter_toggle:"+key))
+    markup.add(InlineKeyboardButton(text="🚀 Запустить босса сейчас", callback_data="adm_winter_start_boss"))
     markup.add(InlineKeyboardButton(text="💰 Цены зимних улучшений", callback_data="adm_winter_prices"))
     markup.add(InlineKeyboardButton(text="✖️ Множители ёлки и мандаринок", callback_data="adm_winter_multipliers"))
     markup.add(InlineKeyboardButton(text="🖼 Фото босса", callback_data="adm_winter_photo:boss"))
@@ -1875,6 +1890,27 @@ def adm_winter_menu(call):
     markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_features"))
     text = get_text("winter_mechanics_header")
     safe_edit_text(call.message.chat.id, call.message.message_id, text, markup)
+
+
+@bot.callback_query_handler(func=lambda call: call.data == "adm_winter_start_boss")
+def adm_winter_start_boss(call):
+    if not is_admin(call.from_user.id):
+        bot.answer_callback_query(call.id)
+        return
+    if not winter_enabled("boss_enabled"):
+        bot.answer_callback_query(
+            call.id,
+            "Сначала включите зимнее событие и механику босса.",
+            show_alert=True,
+        )
+        return
+    if winter_data.get("boss"):
+        bot.answer_callback_query(call.id, "Босс уже находится на арене.", show_alert=True)
+        return
+    if winter_start_boss(manual=True):
+        bot.answer_callback_query(call.id, "Босс запущен! Следующий запуск — через 30 минут.")
+    else:
+        bot.answer_callback_query(call.id, "Не удалось запустить босса.", show_alert=True)
 
 
 @bot.callback_query_handler(func=lambda call: call.data == "adm_winter_prices")
