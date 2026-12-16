@@ -44,7 +44,9 @@
       100000
     ]
   },
-  "tree_images": {},
+  "tree_images": {
+    "1": "AgACAgIAAyEFAAT7qT64AAIGhGsigqQcufdXY8srpt6Vwelj1FGyAAKWI2sbO50RSVvwAAEVo1PrMwEAAwIAA3kAAz0E"
+  },
   "boss_photo": "AgACAgIAAyEFAAT7qT64AAIGdmsigkaYpVhSNJa6_HE9VU25zbAkAAKHI2sbO50RSZ93wdPfzkQhAQADAgADeQADPQQ",
   "texts": {}
 }
