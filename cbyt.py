@@ -83,6 +83,7 @@ BLOCKED_FILE         = "blocked_users.json"
 REPORTS_FILE         = "reports.json"
 BLOCK_HISTORY_FILE   = "block_history.json"
 CUSTOM_EVENTS_FILE   = "custom_events.json"
+DAILY_REWARDS_FILE   = "daily_rewards.json"
 
 LOGO_FILE = "logo.png"
 QR_LOGO_PERCENT = 20
@@ -146,7 +147,7 @@ DEFAULT_FEATURES = {
     "bonus": True, "vip": True, "upgrade": True, "trade": True, "promo": True,
     "movement": True, "whitelist": True, "tech_mode": True, "events": True, "reports": True,
     "sell_cards": True, "fines": True,
-    "auction": True,
+    "auction": True, "daily_reward": True,
 }
 
 # ============ ДЕФОЛТНЫЕ ЦЕНЫ АПГРЕЙДА ============
@@ -190,6 +191,7 @@ def _default_texts() -> dict:
             "• /profile — Ваш профиль\n"
             "• /top — Рейтинг игроков\n"
             "• /bonus — Бонус за подписку\n"
+            "• /daily — Ежедневная награда и серия входов\n"
             "• /vip — Купить VIP\n"
             "• /upgrade — Прокачка\n"
             "• /trade — Трейд\n"
@@ -380,6 +382,7 @@ user_upgrades: dict = {}
 upgrade_costs: dict = {}
 chat_activity: dict = {}
 user_history: dict = {}
+daily_rewards: dict = {}
 last_activity: dict = {}
 
 # Движуха
@@ -725,7 +728,7 @@ def load_data() -> None:
     global promo_codes, youtuber_activated_by
     global user_upgrades, upgrade_costs, chat_activity, user_history
     global whitelist_enabled, whitelist_ids, tech_mode
-    global features, blocked_users, block_history, reports, _report_counter
+    global features, blocked_users, block_history, reports, _report_counter, daily_rewards
 
     # Features
     raw = _load_file(FEATURES_FILE, {})
@@ -840,6 +843,9 @@ def load_data() -> None:
     raw = _load_file(HISTORY_FILE, {})
     user_history = {int(k): v for k, v in raw.items()}
 
+    raw_daily = _load_file(DAILY_REWARDS_FILE, {})
+    daily_rewards = {int(k): v for k, v in raw_daily.items() if isinstance(v, dict)} if isinstance(raw_daily, dict) else {}
+
     print(f"[LOAD] Карт: {len(cards_db)} | Админов: {len(admins)} | "
           f"Редкостей: {len(rarities)} | VIP: {len(user_vip) + len(user_vip_promos)} | "
           f"Чатов: {len(chat_activity)} | Бан: {len(blocked_users)} | "
@@ -908,6 +914,9 @@ def save_chat_activity() -> None:
 
 def save_history() -> None:
     _save(HISTORY_FILE, {str(k): v for k, v in user_history.items()})
+
+def save_daily_rewards() -> None:
+    _save(DAILY_REWARDS_FILE, {str(k): v for k, v in daily_rewards.items()})
 
 def save_features() -> None:
     _save(FEATURES_FILE, features)
@@ -1400,6 +1409,32 @@ def roll_reward(rarity: str) -> tuple[int, int]:
     return random.randint(int(exp[0]), int(exp[1])), random.randint(int(coins[0]), int(coins[1]))
 
 # ============ ИВЕНТЫ ============
+
+WINTER_EVENT_ID = "cbg_winter_season_2026"
+
+
+def ensure_winter_season_event() -> None:
+    """Запускает мягкий зимний сезон, не стирая карточки, монеты и VIP игроков."""
+    events = settings.setdefault("custom_events", [])
+    if any(evt.get("id") == WINTER_EVENT_ID for evt in events if isinstance(evt, dict)):
+        return
+    now = now_msk()
+    # До конца января 2027 года; при более позднем запуске событие не создаём.
+    until = datetime(2027, 1, 31, 23, 59, tzinfo=MSK)
+    if now >= until:
+        return
+    events.append({
+        "id": WINTER_EVENT_ID,
+        "name": "❄️ Зимний вайп CBG",
+        "description": "Новый зимний сезон! Снежные бонусы для всех игроков. Постоянные коллекции и балансы сохранены.",
+        "until": until.isoformat(),
+        "buffs": {"exp_mult": 1.5, "coins_mult": 1.5, "rare_chance_mult": 1.25},
+        "enabled": True,
+        "paused_until": None,
+    })
+    save_settings()
+    print("[WINTER] Зимний сезон активирован (без удаления постоянных данных)")
+
 
 def get_active_events() -> list:
     """Возвращает список активных кастомных ивентов."""
@@ -1911,6 +1946,54 @@ def is_bonus_available_sync(user_id: int) -> bool:
 
 
 # ============ ОБРАБОТЧИКИ БОНУСА ============
+
+@bot.message_handler(commands=['daily', 'dailybonus'])
+@bot.message_handler(func=lambda m: bool(m.text) and m.text.strip().lower() in {"ежедневка", "ежедневная награда"})
+def daily_reward_command(message):
+    """Ежедневная награда со streak-серией; сутки считаются по Москве."""
+    user_id = message.from_user.id if message.from_user else 0
+    if not user_id or not is_feature_enabled("daily_reward", user_id):
+        return
+
+    today = now_msk().date()
+    record = daily_rewards.get(user_id, {})
+    last_claim_raw = record.get("last_claim") if isinstance(record, dict) else None
+    try:
+        last_claim = datetime.fromisoformat(last_claim_raw).date() if last_claim_raw else None
+    except (TypeError, ValueError):
+        last_claim = None
+
+    if last_claim == today:
+        bot.reply_to(message,
+            "🎁 <b>Ежедневная награда уже получена!</b>\n"
+            "Возвращайтесь после <b>00:00 МСК</b> за следующей.")
+        return
+
+    streak = int(record.get("streak", 0)) if isinstance(record, dict) else 0
+    if last_claim == today - timedelta(days=1):
+        streak = min(streak + 1, 7)
+    else:
+        streak = 1
+
+    coins_reward = 250 + (streak - 1) * 50
+    exp_reward = 50 + (streak - 1) * 10
+    user_coins[user_id] = int(user_coins.get(user_id, 0)) + coins_reward
+    user_exp[user_id] = int(user_exp.get(user_id, 0)) + exp_reward
+    daily_rewards[user_id] = {"last_claim": today.isoformat(), "streak": streak}
+
+    save_coins()
+    save_exp()
+    save_daily_rewards()
+    log_action(user_id, "Получил ежедневную награду", f"{coins_reward} монет, {exp_reward} опыта; серия {streak}")
+
+    bot.reply_to(message,
+        f"❄️ <b>ЗИМНЯЯ ЕЖЕДНЕВНАЯ НАГРАДА</b>\n{THICK_LINE}\n"
+        f"🔥 Серия входов: <b>{streak}/7 дней</b>\n"
+        f"💸 Монеты: <b>+{coins_reward}</b>\n"
+        f"💎 Опыт: <b>+{exp_reward}</b>\n"
+        f"{THICK_LINE}\n"
+        f"Следующая награда — после <b>00:00 МСК</b>.")
+
 
 @bot.message_handler(commands=['bonus'])
 @bot.message_handler(func=lambda m: m.text and m.text.lower() in BONUS_TRIGGERS)
@@ -6917,6 +7000,25 @@ def _all_players_ids() -> set:
     return ids
 
 
+def _get_daily_played_users() -> set[int]:
+    """Уникальные игроки, получившие хотя бы одну карту за текущие сутки МСК."""
+    today = now_msk().date()
+    played = set()
+    for uid, entries in user_history.items():
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict) or entry.get("action") != "Получил карту":
+                continue
+            try:
+                if parse_dt(entry.get("time", "")).astimezone(MSK).date() == today:
+                    played.add(int(uid))
+                    break
+            except Exception:
+                continue
+    return played
+
+
 def _get_economy_stats() -> dict:
     total_coins = sum(user_coins.values())
     total_exp = sum(user_exp.values())
@@ -6939,12 +7041,14 @@ def adm_stats_menu(call):
 
     econ = _get_economy_stats()
     online = len(get_online_players(15))
+    daily_played = len(_get_daily_played_users())
     open_reports = len([r for r in reports if r.get("status") == "open"])
 
     text = (
         f"📊 <b>СТАТИСТИКА</b>\n"
         f"{THICK_LINE}\n"
         f"👥 Игроков: <b>{econ['total_users']:,}</b>\n"
+        f"🎮 Играли сегодня: <b>{daily_played:,}</b>\n"
         f"🟢 Онлайн: <b>{online}</b>\n"
         f"🃏 Карт в базе: <b>{len(cards_db)}</b>\n"
         f"💬 Чатов: <b>{len(chat_activity)}</b>\n"
@@ -6979,6 +7083,7 @@ def adm_stats_general(call):
 
     total_vip = len(user_vip) + len(user_vip_promos)
     online_count = len(get_online_players(minutes=15))
+    daily_played = len(_get_daily_played_users())
     total_chats = len(chat_activity)
 
     # Топ-1 по монетам
@@ -7008,6 +7113,7 @@ def adm_stats_general(call):
     text = (
         f"📊 <b>ОБЩАЯ СТАТИСТИКА</b>\n"
         f"{THICK_LINE}\n"
+        f"❄️ Активных игроков сегодня (МСК): <b>{daily_played}</b>\n"
         f"👥 <b>Игроки:</b>\n"
         f"<blockquote>"
         f"Всего: <b>{total_users:,}</b>\n"
@@ -8352,7 +8458,46 @@ FEATURE_LABELS = {
     "reports": "⚠️ Жалобы",
     "sell_cards": "💰 Продажа карт",
     "fines": "💸 Штрафы",
+    "auction": "🏛 Аукцион",
+    "daily_reward": "❄️ Ежедневная награда",
 }
+
+
+FEATURES_PER_PAGE = 10
+
+
+def show_admin_features_page(chat_id: int, page: int = 0, message_id: int = None):
+    items = list(FEATURE_LABELS.items())
+    total_pages = max(1, (len(items) + FEATURES_PER_PAGE - 1) // FEATURES_PER_PAGE)
+    page = max(0, min(page, total_pages - 1))
+    start = page * FEATURES_PER_PAGE
+    page_items = items[start:start + FEATURES_PER_PAGE]
+    markup = InlineKeyboardMarkup()
+    for key, label in page_items:
+        enabled = features.get(key, True)
+        mark = "✅" if enabled else "❌"
+        markup.add(InlineKeyboardButton(
+            text=f"{mark} {label}",
+            callback_data=f"feat:{key}:{page}",
+        ))
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton(text="◀️", callback_data=f"adm_features_page:{page - 1}"))
+    nav.append(InlineKeyboardButton(text=f"{page + 1}/{total_pages}", callback_data="adm_noop"))
+    if page < total_pages - 1:
+        nav.append(InlineKeyboardButton(text="▶️", callback_data=f"adm_features_page:{page + 1}"))
+    markup.row(*nav)
+    markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_back"))
+    text = (
+        f"⚙️ <b>МЕХАНИКИ</b>\n{THICK_LINE}\n"
+        f"Страница <b>{page + 1}/{total_pages}</b> · механик: <b>{len(items)}</b>\n"
+        f"✅ — включено, ❌ — выключено. Нажмите, чтобы переключить.\n"
+        f"{THICK_LINE}\n<i>Админы имеют доступ ко всем механикам.</i>"
+    )
+    if message_id:
+        safe_edit_text(chat_id, message_id, text, markup)
+    else:
+        bot.send_message(chat_id, text, reply_markup=markup)
 
 
 @bot.callback_query_handler(func=lambda call: call.data == "adm_features")
@@ -8361,28 +8506,21 @@ def adm_features(call):
         bot.answer_callback_query(call.id)
         return
     bot.answer_callback_query(call.id)
+    show_admin_features_page(call.message.chat.id, 0, call.message.message_id)
 
-    text = (
-        f"⚙️ <b>МЕХАНИКИ</b>\n"
-        f"{THICK_LINE}\n"
-        f"✅ — включено, ❌ — выключено\n"
-        f"Нажмите на механику, чтобы переключить.\n"
-        f"{THICK_LINE}\n"
-        f"<i>Админы всегда имеют доступ ко всем механикам.</i>"
-    )
 
-    markup = InlineKeyboardMarkup()
-    for key, label in FEATURE_LABELS.items():
-        enabled = features.get(key, True)
-        mark = "✅" if enabled else "❌"
-        markup.add(InlineKeyboardButton(
-            text=f"{mark} {label}",
-            callback_data=f"feat:{key}",
-        ))
-    markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_back"))
-
-    if not safe_edit_text(call.message.chat.id, call.message.message_id, text, markup):
-        bot.send_message(call.message.chat.id, text, reply_markup=markup)
+@bot.callback_query_handler(func=lambda call: call.data.startswith("adm_features_page:"))
+def adm_features_page(call):
+    if not is_admin(call.from_user.id):
+        bot.answer_callback_query(call.id)
+        return
+    try:
+        page = int(call.data.split(":", 1)[1])
+    except (TypeError, ValueError):
+        bot.answer_callback_query(call.id, "Некорректная страница", show_alert=True)
+        return
+    bot.answer_callback_query(call.id)
+    show_admin_features_page(call.message.chat.id, page, call.message.message_id)
 
 
 @bot.callback_query_handler(func=lambda call: call.data.startswith("feat:"))
@@ -8391,7 +8529,12 @@ def feat_toggle(call):
         bot.answer_callback_query(call.id)
         return
 
-    key = call.data.split(":", 1)[1]
+    parts = call.data.split(":")
+    key = parts[1] if len(parts) > 1 else ""
+    try:
+        page = int(parts[2]) if len(parts) > 2 else 0
+    except ValueError:
+        page = 0
     if key not in FEATURE_LABELS:
         bot.answer_callback_query(call.id, "❌ Неизвестная механика", show_alert=True)
         return
@@ -8401,7 +8544,7 @@ def feat_toggle(call):
     status = "✅ ВКЛ" if features[key] else "❌ ВЫКЛ"
     bot.answer_callback_query(call.id, f"{FEATURE_LABELS[key]}: {status}", show_alert=False)
 
-    adm_features(call)
+    show_admin_features_page(call.message.chat.id, page, call.message.message_id)
     
     
 # ============ НАСТРОЙКИ: ГЛАВНОЕ МЕНЮ ============
@@ -8429,12 +8572,11 @@ def adm_settings_menu(call):
     markup.add(InlineKeyboardButton(text="🎨 Редкости", callback_data="adm_set_rarities"))
     markup.add(InlineKeyboardButton(text="💰 Цены продажи", callback_data="adm_set_sell_prices"))
     markup.add(InlineKeyboardButton(text="⚡ Цены апгрейда", callback_data="adm_set_upgrade_costs"))
-    markup.add(InlineKeyboardButton(text="📝 Тексты", callback_data="adm_set_texts"))
+    markup.add(InlineKeyboardButton(text="📝 Тексты сообщений", callback_data="adm_set_texts"))
     markup.add(InlineKeyboardButton(text="🔘 Тексты кнопок", callback_data="adm_set_buttons"))
     markup.add(InlineKeyboardButton(text="📥 Экспорт/Импорт текстов", callback_data="adm_texts_export"))
     markup.add(InlineKeyboardButton(text="♻️ Сбросить всё к дефолту", callback_data="adm_set_reset"))
     markup.add(InlineKeyboardButton(text="🎨 QR-код", callback_data="adm_qr_menu"))
-    markup.add(InlineKeyboardButton(text="📝 Тексты", callback_data="adm_texts_menu"))
     markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_back"))
     
     if not safe_edit_text(call.message.chat.id, call.message.message_id, text, markup):
@@ -9040,15 +9182,18 @@ BUTTON_KEYS = {
 
 # ============ ТЕКСТЫ: СПИСОК ============
 
-@bot.callback_query_handler(func=lambda call: call.data == "adm_set_texts")
-def adm_set_texts(call):
-    if not is_admin(call.from_user.id):
-        bot.answer_callback_query(call.id)
-        return
-    bot.answer_callback_query(call.id)
+TEXTS_PER_PAGE = 8
+BUTTONS_PER_PAGE = 8
 
+
+def show_admin_texts_page(chat_id: int, page: int = 0, message_id: int = None):
+    keys = list(TEXT_KEYS.items())
+    total_pages = max(1, (len(keys) + TEXTS_PER_PAGE - 1) // TEXTS_PER_PAGE)
+    page = max(0, min(page, total_pages - 1))
+    start = page * TEXTS_PER_PAGE
+    page_items = keys[start:start + TEXTS_PER_PAGE]
     markup = InlineKeyboardMarkup()
-    for key, label in TEXT_KEYS.items():
+    for key, label in page_items:
         current = get_text(key)
         preview = current[:25] + ("…" if len(current) > 25 else "")
         preview = preview.replace("\n", " ")
@@ -9056,24 +9201,48 @@ def adm_set_texts(call):
             text=f"✏️ {label}: «{preview}»",
             callback_data=f"adm_text:{key}",
         ))
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton(text="◀️", callback_data=f"adm_texts_page:{page - 1}"))
+    nav.append(InlineKeyboardButton(text=f"{page + 1}/{total_pages}", callback_data="adm_noop"))
+    if page < total_pages - 1:
+        nav.append(InlineKeyboardButton(text="▶️", callback_data=f"adm_texts_page:{page + 1}"))
+    markup.row(*nav)
     markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_settings_menu"))
-
     text = (
         f"📝 <b>ТЕКСТЫ</b>\n{THICK_LINE}\n"
-        f"<b>Плейсхолдеры:</b>\n"
-        f"• card_caption: <code>{{name}}</code>, <code>{{card}}</code>\n"
-        f"• card_quote: <code>{{emoji}}</code>, <code>{{rarity}}</code>, "
-        f"<code>{{collection}}</code>, <code>{{total}}</code>, <code>{{exp}}</code>, <code>{{coins}}</code>\n"
-        f"• card_cooldown: <code>{{name}}</code>, <code>{{time}}</code>\n"
-        f"• next_card / next_bonus: <code>{{time}}</code>\n"
-        f"• profile_body: <code>{{uid}}</code>, <code>{{name}}</code>, <code>{{vip}}</code>, "
-        f"<code>{{cards}}</code>, <code>{{total}}</code>, <code>{{exp}}</code>, <code>{{coins}}</code>, "
-        f"<code>{{cd_lvl}}</code>, <code>{{co_lvl}}</code>, <code>{{ex_lvl}}</code>\n"
-        f"• event_banner: <code>{{name}}</code>, <code>{{desc}}</code>\n"
+        f"Страница <b>{page + 1}/{total_pages}</b> · всего текстов: <b>{len(keys)}</b>\n"
+        f"Выберите текст для редактирования.\n"
         f"{THICK_LINE}\n"
-        f"<i>HTML разрешён. <code>{{...}}</code> — обязательны.</i>"
+        f"<i>HTML разрешён. «-» — сброс к стандартному тексту.</i>"
     )
-    bot.send_message(call.message.chat.id, text, reply_markup=markup)
+    if message_id:
+        safe_edit_text(chat_id, message_id, text, markup)
+    else:
+        bot.send_message(chat_id, text, reply_markup=markup)
+
+
+@bot.callback_query_handler(func=lambda call: call.data == "adm_set_texts")
+def adm_set_texts(call):
+    if not is_admin(call.from_user.id):
+        bot.answer_callback_query(call.id)
+        return
+    bot.answer_callback_query(call.id)
+    show_admin_texts_page(call.message.chat.id, 0, call.message.message_id)
+
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("adm_texts_page:"))
+def adm_texts_page(call):
+    if not is_admin(call.from_user.id):
+        bot.answer_callback_query(call.id)
+        return
+    try:
+        page = int(call.data.split(":", 1)[1])
+    except (TypeError, ValueError):
+        bot.answer_callback_query(call.id, "Некорректная страница", show_alert=True)
+        return
+    bot.answer_callback_query(call.id)
+    show_admin_texts_page(call.message.chat.id, page, call.message.message_id)
 
 
 @bot.callback_query_handler(func=lambda call: call.data.startswith("adm_text:"))
@@ -9089,22 +9258,54 @@ def adm_text_value(call):
         return
 
     set_state(call.from_user.id, S.SETTINGS_WAITING_VALUE, setting_key=f"text:{key}")
-
     current = get_text(key)
-    preview = current
-    truncated = ""
-    if len(current) > 3000:
-        preview = current[:3000]
-        truncated = f"\n\n⚠️ <i>Показаны первые 3000 символов (всего {len(current)})</i>"
-
+    preview = current[:3000]
+    truncated = f"\n\n⚠️ <i>Показаны первые 3000 символов (всего {len(current)})</i>" if len(current) > 3000 else ""
     bot.send_message(call.message.chat.id,
         f"📝 <b>Редактирование: {escape_html(TEXT_KEYS[key])}</b>\n{THICK_LINE}\n"
         f"<b>Текущий:</b>\n<pre>{escape_html(preview)}</pre>{truncated}\n"
-        f"{THICK_LINE}\n"
-        f"Введите новый текст:\n"
-        f"<i>(отправьте «-», чтобы сбросить к дефолту)</i>\n\n<i>/cancel</i>")
+        f"{THICK_LINE}\nВведите новый текст:\n"
+        f"<i>Отправьте «-», чтобы сбросить к стандартному.</i>\n\n<i>/cancel</i>")
+
 
 # ============ КНОПКИ: СПИСОК ============
+
+
+def show_admin_buttons_page(chat_id: int, page: int = 0, message_id: int = None):
+    keys = list(BUTTON_KEYS.items())
+    total_pages = max(1, (len(keys) + BUTTONS_PER_PAGE - 1) // BUTTONS_PER_PAGE)
+    page = max(0, min(page, total_pages - 1))
+    start = page * BUTTONS_PER_PAGE
+    page_items = keys[start:start + BUTTONS_PER_PAGE]
+    markup = InlineKeyboardMarkup()
+    buttons_data = settings.get("buttons", {})
+    for key, default in page_items:
+        current = buttons_data.get(key, default)
+        preview = current[:25] + ("…" if len(current) > 25 else "")
+        markup.add(InlineKeyboardButton(
+            text=f"✏️ {key}: «{preview}»",
+            callback_data=f"adm_button:{key}",
+        ))
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton(text="◀️", callback_data=f"adm_buttons_page:{page - 1}"))
+    nav.append(InlineKeyboardButton(text=f"{page + 1}/{total_pages}", callback_data="adm_noop"))
+    if page < total_pages - 1:
+        nav.append(InlineKeyboardButton(text="▶️", callback_data=f"adm_buttons_page:{page + 1}"))
+    markup.row(*nav)
+    markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_settings_menu"))
+    text = (
+        f"🔘 <b>ТЕКСТЫ КНОПОК</b>\n{THICK_LINE}\n"
+        f"Страница <b>{page + 1}/{total_pages}</b> · всего кнопок: <b>{len(keys)}</b>\n"
+        f"Изменяйте подписи, не удаляя обязательные плейсхолдеры.\n"
+        f"{THICK_LINE}\n"
+        f"<i>Ограничение: 30 символов. «-» — стандартная подпись.</i>"
+    )
+    if message_id:
+        safe_edit_text(chat_id, message_id, text, markup)
+    else:
+        bot.send_message(chat_id, text, reply_markup=markup)
+
 
 @bot.callback_query_handler(func=lambda call: call.data == "adm_set_buttons")
 def adm_set_buttons(call):
@@ -9112,29 +9313,21 @@ def adm_set_buttons(call):
         bot.answer_callback_query(call.id)
         return
     bot.answer_callback_query(call.id)
+    show_admin_buttons_page(call.message.chat.id, 0, call.message.message_id)
 
-    markup = InlineKeyboardMarkup()
-    for key, default in BUTTON_KEYS.items():
-        buttons_data = settings.get("buttons", {})
-        current = buttons_data.get(key, default)
-        preview = current[:25] + ("…" if len(current) > 25 else "")
-        markup.add(InlineKeyboardButton(
-            text=f"✏️ {key}: «{preview}»",
-            callback_data=f"adm_button:{key}",
-        ))
-    markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_settings_menu"))
 
-    text = (
-        f"🔘 <b>ТЕКСТЫ КНОПОК</b>\n{THICK_LINE}\n"
-        f"<b>Плейсхолдеры (где применимо):</b>\n"
-        f"• vip_buy: <code>{{price}}</code>\n"
-        f"• sell_one: <code>{{price}}</code>\n"
-        f"• sell_all: <code>{{total}}</code>\n"
-        f"• upgrade_cooldown/coins/exp: <code>{{lvl}}</code>, <code>{{max}}</code>\n"
-        f"{THICK_LINE}\n"
-        f"<i>Ограничение: 30 символов на кнопку.</i>"
-    )
-    bot.send_message(call.message.chat.id, text, reply_markup=markup)
+@bot.callback_query_handler(func=lambda call: call.data.startswith("adm_buttons_page:"))
+def adm_buttons_page(call):
+    if not is_admin(call.from_user.id):
+        bot.answer_callback_query(call.id)
+        return
+    try:
+        page = int(call.data.split(":", 1)[1])
+    except (TypeError, ValueError):
+        bot.answer_callback_query(call.id, "Некорректная страница", show_alert=True)
+        return
+    bot.answer_callback_query(call.id)
+    show_admin_buttons_page(call.message.chat.id, page, call.message.message_id)
 
 
 @bot.callback_query_handler(func=lambda call: call.data.startswith("adm_button:"))
@@ -9150,17 +9343,14 @@ def adm_button_value(call):
         return
 
     set_state(call.from_user.id, S.SETTINGS_WAITING_VALUE, setting_key=f"button:{key}")
-
     buttons_data = settings.get("buttons", {})
     current = buttons_data.get(key, BUTTON_KEYS[key])
-
     bot.send_message(call.message.chat.id,
         f"🔘 <b>Редактирование кнопки</b>\n{THICK_LINE}\n"
         f"<b>Ключ:</b> <code>{key}</code>\n"
         f"<b>Текущий:</b> <code>{escape_html(current)}</code>\n"
-        f"{THICK_LINE}\n"
-        f"Введите новый текст кнопки (до 30 символов):\n"
-        f"<i>(отправьте «-», чтобы сбросить к дефолту)</i>\n\n<i>/cancel</i>")
+        f"{THICK_LINE}\nВведите новую подпись (до 30 символов):\n"
+        f"<i>Отправьте «-», чтобы сбросить к стандартной.</i>\n\n<i>/cancel</i>")
 
 # ============ ЭКСПОРТ / ИМПОРТ ТЕКСТОВ ============
 
@@ -10812,9 +11002,23 @@ def health_handler():
     return "ok", 200
 
 def start_health_server():
+    """Запускает HTTP health-check в отдельном потоке.
+
+    Сервер поднимается до загрузки игровых JSON и подключения к Telegram,
+    поэтому Render/UptimeRobot могут проверить процесс даже во время старта.
+    """
     port = int(os.environ.get("PORT", 8080))
-    # Запускаем Flask в отдельном потоке, чтобы не блокировать main
-    app.run(host="0.0.0.0", port=port, debug=False, use_reloader=False)
+    try:
+        app.run(
+            host="0.0.0.0",
+            port=port,
+            debug=False,
+            use_reloader=False,
+            threaded=True,
+        )
+    except Exception as exc:
+        logging.exception("[HEALTH] Не удалось запустить HTTP-сервер на порту %s: %s", port, exc)
+        raise
     
     
 # ============ ГЛАВНЫЙ TRACK_CHAT (ЛОВИТ ВСЁ) ============
@@ -10875,9 +11079,19 @@ def main():
 
     bot_start_time = now_msk()
 
+    # Поднимаем HTTP health-check ПЕРВЫМ: Render/UptimeRobot не должны
+    # получать 502, пока бот загружает JSON или ждёт ответ Telegram API.
+    print("[START] Запуск health-check сервера...")
+    threading.Thread(
+        target=start_health_server,
+        name="health-server",
+        daemon=True,
+    ).start()
+
     # Загрузка данных
     print("[START] Загрузка данных...")
     load_data()
+    ensure_winter_season_event()
     _load_auctions()
     # Получаем username бота
     try:
@@ -10895,10 +11109,6 @@ def main():
     threading.Thread(target=blocked_expiry_loop, daemon=True).start()
     threading.Thread(target=events_cleanup_loop, daemon=True).start()
 
-    # Запускаем health-check сервер в отдельном потоке
-    print("[START] Запуск health-check сервера...")
-    threading.Thread(target=start_health_server, daemon=True).start()
-
     # Статистика при запуске
     print(f"\n{'='*50}")
     print(f"[START] @{bot_username}")
@@ -10914,12 +11124,31 @@ def main():
     print(f"  QR: {'✅' if QR_AVAILABLE else '❌'}")
     print(f"{'='*50}\n")
 
-    # Запуск polling
+    # Запуск polling с восстановлением после временных ошибок Telegram/сети.
+    # infinity_polling сам обрабатывает часть ошибок, но цикл нужен на случай,
+    # если библиотека всё-таки вернёт управление или выбросит исключение.
     print("[START] Бот запущен в режиме polling...")
-    try:
-        bot.infinity_polling(timeout=60, long_polling_timeout=60)
-    except Exception as e:
-        print(f"[CRITICAL] Ошибка polling: {e}")
+    retry_delay = 3
+    max_retry_delay = 60
+    while True:
+        try:
+            bot.infinity_polling(
+                timeout=30,
+                long_polling_timeout=25,
+                skip_pending=False,
+            )
+            # Нормальное возвращение из polling обычно означает остановку.
+            # На Render процесс не должен завершаться из-за единичного возврата.
+            print("[WARN] Polling завершился. Повторный запуск через 3 секунды...")
+            time.sleep(3)
+            retry_delay = 3
+        except KeyboardInterrupt:
+            print("\n[STOP] Получен сигнал остановки polling.")
+            raise
+        except Exception as exc:
+            logging.exception("[POLLING] Ошибка polling; повтор через %s сек.: %s", retry_delay, exc)
+            time.sleep(retry_delay)
+            retry_delay = min(retry_delay * 2, max_retry_delay)
 
 # ============ ТОЧКА ВХОДА ============
 
