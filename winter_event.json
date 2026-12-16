@@ -19,7 +19,7 @@
     "tree_enabled": true,
     "upgrades_enabled": true,
     "snowball_rating": false,
-    "mandarin_rating": true
+    "mandarin_rating": false
   },
   "prices": {
     "damage": [
