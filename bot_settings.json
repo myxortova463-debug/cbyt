@@ -127,7 +127,7 @@
     "card_no_rarity": "⚠️ В настройках нет ни одной редкости!",
     "card_no_available": "⚠️ Нет доступных карт!",
     "next_bonus": "До следующего бонуса: {time}",
-    "bonus_header": "/cancel@CBYTcards_bot",
+    "bonus_header": "🎁 <b>БОНУС</b>",
     "bonus_sub_msg": "Чтобы получить бонусную карточку, подпишись:\n\n{ch_status} Канал: {channel}\n{chat_status} Чат: {chat}\n\n🎁 Бонус: <b>+1 карточка</b> вне кулдауна\n⏱️ Перезарядка: <b>{cd_text}</b>",
     "bonus_cooldown": "🚫 <b>Бонус ещё не готов!</b>\n▬▬▬▬▬▬▬▬▬▬▬▬▬▬\n<blockquote>Возвращайтесь через: {time}</blockquote>",
     "wrong_user": "съебался с кнопки",
