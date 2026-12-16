@@ -239,7 +239,7 @@
   },
   "qr": {
     "fill_color": "white",
-    "back_color": "black",
+    "back_color": "red",
     "box_size": 10,
     "border": 2,
     "size": 500,
