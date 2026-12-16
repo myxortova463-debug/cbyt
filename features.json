@@ -11,5 +11,10 @@
   "movement": true,
   "whitelist": true,
   "tech_mode": true,
-  "sell_cards": true
+  "events": true,
+  "reports": true,
+  "sell_cards": true,
+  "fines": true,
+  "auction": true,
+  "daily_reward": false
 }
