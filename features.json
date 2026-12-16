@@ -16,5 +16,5 @@
   "sell_cards": true,
   "fines": true,
   "auction": true,
-  "daily_reward": false
+  "daily_reward": true
 }
