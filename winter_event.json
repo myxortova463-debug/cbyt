@@ -330,8 +330,8 @@
     },
     "5294459475": {
       "snowballs": 2,
-      "mandarins": 200,
-      "damage_level": 0,
+      "mandarins": 100,
+      "damage_level": 1,
       "mandarin_level": 0,
       "tree_level": 1,
       "last_throw": 1797499267.691433
