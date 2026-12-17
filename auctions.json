@@ -123,7 +123,15 @@
       "price": 1000,
       "created_at": "2026-12-17T14:40:50.118982+03:00",
       "status": "active"
+    },
+    "16": {
+      "card_name": "Бразильский Пеле",
+      "seller_id": 8662593482,
+      "seller_name": "Просто Даня",
+      "price": 100,
+      "created_at": "2026-12-17T14:41:23.084191+03:00",
+      "status": "active"
     }
   },
-  "counter": 16
+  "counter": 17
 }
