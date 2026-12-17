@@ -89,7 +89,15 @@
       "price": 500,
       "created_at": "2026-12-17T14:34:41.909246+03:00",
       "status": "active"
+    },
+    "12": {
+      "card_name": "TAKI CountryBalls",
+      "seller_id": 5956091492,
+      "seller_name": "Давід",
+      "price": 100,
+      "created_at": "2026-12-17T14:34:53.736530+03:00",
+      "status": "active"
     }
   },
-  "counter": 12
+  "counter": 13
 }
