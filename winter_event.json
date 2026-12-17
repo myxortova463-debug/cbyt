@@ -349,7 +349,7 @@
   "next_boss_at": 1797502787.803557,
   "settings": {
     "event_enabled": true,
-    "boss_enabled": true,
+    "boss_enabled": false,
     "snowballs_enabled": true,
     "mandarins_enabled": true,
     "tree_enabled": true,
