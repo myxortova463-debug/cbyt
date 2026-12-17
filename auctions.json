@@ -73,7 +73,15 @@
       "price": 20,
       "created_at": "2026-12-16T23:35:42.260213+03:00",
       "status": "active"
+    },
+    "10": {
+      "card_name": "Тимофей CountryBalls",
+      "seller_id": 8662593482,
+      "seller_name": "Просто Даня",
+      "price": 2500,
+      "created_at": "2026-12-17T08:16:04.244619+03:00",
+      "status": "active"
     }
   },
-  "counter": 10
+  "counter": 11
 }
