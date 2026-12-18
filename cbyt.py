@@ -11842,10 +11842,53 @@ def auc_my_cancel(call):
 
 app = Flask(__name__)
 
+# Состояние доступности Telegram API обновляется диагностическим потоком.
+_health_state = {"started": time.time(), "telegram_ok": False, "telegram_checked": 0.0, "telegram_error": "not checked"}
+_health_lock = threading.Lock()
+
 @app.route("/", methods=["GET", "POST"])
 @app.route("/health", methods=["GET", "POST"])
 def health_handler():
-    return "ok", 200
+    with _health_lock:
+        state = dict(_health_state)
+    age = int(time.time() - state["started"])
+    telegram_age = int(time.time() - state["telegram_checked"]) if state["telegram_checked"] else -1
+    # HTTP endpoint отвечает независимо от polling; статус Telegram показываем отдельно.
+    return {
+        "status": "http_ok",
+        "uptime_seconds": age,
+        "telegram_api_ok": state["telegram_ok"],
+        "telegram_check_age_seconds": telegram_age,
+        "telegram_error": state["telegram_error"] if not state["telegram_ok"] else None,
+    }, 200
+
+
+def telegram_watchdog_loop():
+    """Проверяет доступность Telegram API и регулярно пишет heartbeat в Render logs."""
+    failures = 0
+    while True:
+        try:
+            # Проверка не использует getUpdates и не конфликтует с polling.
+            bot.get_me()
+            with _health_lock:
+                _health_state["telegram_ok"] = True
+                _health_state["telegram_checked"] = time.time()
+                _health_state["telegram_error"] = ""
+            failures = 0
+            print("[HEARTBEAT] process alive; Telegram API OK; uptime=%s sec" % int(time.time() - _health_state["started"]))
+        except Exception as exc:
+            failures += 1
+            with _health_lock:
+                _health_state["telegram_ok"] = False
+                _health_state["telegram_checked"] = time.time()
+                _health_state["telegram_error"] = str(exc)[:300]
+            logging.exception("[WATCHDOG] Telegram API check failed (%s/5)", failures)
+            # После 5 последовательных неудач завершаем процесс, чтобы Render
+            # мог поднять его заново вместо бесконечно зависшего экземпляра.
+            if failures >= 5:
+                logging.critical("[WATCHDOG] Telegram API unreachable 5 times; exiting for Render restart")
+                os._exit(1)
+        time.sleep(180)
 
 def start_health_server():
     """Запускает HTTP health-check в отдельном потоке.
@@ -11931,6 +11974,11 @@ def main():
     threading.Thread(
         target=start_health_server,
         name="health-server",
+        daemon=True,
+    ).start()
+    threading.Thread(
+        target=telegram_watchdog_loop,
+        name="telegram-watchdog",
         daemon=True,
     ).start()
 
