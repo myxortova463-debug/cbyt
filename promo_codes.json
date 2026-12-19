@@ -68,5 +68,21 @@
     "expires_at": null,
     "time_from": null,
     "time_to": null
+  },
+  "БАГИ": {
+    "coins": 2600,
+    "exp": 1000,
+    "cards": [
+      "Эдвард"
+    ],
+    "vip_days": 3,
+    "activations": 25,
+    "per_user_limit": 1,
+    "used": 0,
+    "used_by": [],
+    "youtuber": false,
+    "expires_at": null,
+    "time_from": null,
+    "time_to": null
   }
 }
