@@ -113,5 +113,10 @@
     "cooldown": 1,
     "coins": 0,
     "exp": 0
+  },
+  "8517846351": {
+    "cooldown": 0,
+    "coins": 0,
+    "exp": 0
   }
 }
