@@ -456,6 +456,7 @@ user_vip: dict = {}
 user_vip_promos: dict = {}
 user_bonus: dict = {}
 promo_codes: dict = {}
+_last_web_promo_sync = 0.0
 youtuber_activated_by: set = set()
 pending_promo_edit: dict = {}
 
@@ -6102,6 +6103,12 @@ def plr_close(call):
 @bot.message_handler(commands=['promo'])
 @bot.message_handler(func=lambda m: m.text and re.match(r"^(промо|промокод|промик)\b", m.text.lower()))
 def promo_user_command(message):
+    global promo_codes, _last_web_promo_sync
+    if GITHUB_TOKEN and GITHUB_REPO and time.time() - _last_web_promo_sync > 25:
+        latest = github_get_file(PROMO_FILE)
+        if latest and isinstance(latest[0], dict):
+            promo_codes = latest[0]
+        _last_web_promo_sync = time.time()
     if not is_feature_enabled("promo", message.from_user.id):
         return
     try:

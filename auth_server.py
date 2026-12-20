@@ -30,7 +30,9 @@ ALLOWED_ORIGIN = os.getenv("SITE_ORIGIN", "https://myxortova463-debug.github.io"
 SITE_BASE_PATH = os.getenv("SITE_BASE_PATH", "/cbyt/")
 RAW_BASE = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{GITHUB_BRANCH}/"
 CHALLENGE_TTL = 10 * 60
-SESSION_TTL = 12 * 60 * 60
+SESSION_TTL = 30 * 24 * 60 * 60
+ADMIN_TELEGRAM_ID = int(os.getenv("ADMIN_TELEGRAM_ID", "5956091492"))
+GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "").strip()
 DATA_CACHE_TTL = 20
 
 app = Flask(__name__)
@@ -196,6 +198,8 @@ def _profile_payload(tg_profile: dict) -> dict:
     inventory.sort(key=lambda item: (rarity_index.get(item["rarity"], 999), item["name"].casefold()))
 
     return {
+        "session_token": _mint_session(tg_profile),
+        "is_admin": uid == ADMIN_TELEGRAM_ID,
         "profile": {
             "id": uid,
             "username": tg_profile.get("username"),
@@ -220,6 +224,115 @@ def _profile_payload(tg_profile: dict) -> dict:
         },
         "inventory": inventory,
     }
+
+
+
+def _require_admin():
+    _, profile = _current_user()
+    if not profile:
+        return None, (jsonify({"error": "not_authenticated"}), 401)
+    if int(profile.get("id", 0)) != ADMIN_TELEGRAM_ID:
+        return None, (jsonify({"error": "admin_only"}), 403)
+    return profile, None
+
+
+def _github_file(path: str) -> tuple[dict, str | None]:
+    url = f"https://api.github.com/repos/{GITHUB_REPO}/contents/{path}"
+    headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+    if GITHUB_TOKEN:
+        headers["Authorization"] = f"Bearer {GITHUB_TOKEN}"
+    response = requests.get(url, headers=headers, params={"ref": GITHUB_BRANCH}, timeout=15)
+    if response.status_code == 404:
+        return {}, None
+    response.raise_for_status()
+    item = response.json()
+    content = base64.b64decode(item["content"]).decode("utf-8")
+    return json.loads(content), item.get("sha")
+
+
+def _github_write_json(path: str, value: dict, message: str) -> None:
+    if not GITHUB_TOKEN:
+        raise RuntimeError("GITHUB_TOKEN is required for admin writes")
+    _, sha = _github_file(path)
+    url = f"https://api.github.com/repos/{GITHUB_REPO}/contents/{path}"
+    headers = {"Accept": "application/vnd.github+json", "Authorization": f"Bearer {GITHUB_TOKEN}", "X-GitHub-Api-Version": "2022-11-28"}
+    body = {"message": message, "content": base64.b64encode(json.dumps(value, ensure_ascii=False, indent=2).encode()).decode(), "branch": GITHUB_BRANCH}
+    if sha:
+        body["sha"] = sha
+    response = requests.put(url, headers=headers, json=body, timeout=20)
+    response.raise_for_status()
+
+
+@app.get("/api/site/texts")
+def public_site_texts():
+    try:
+        texts, _ = _github_file("site_texts.json")
+        return jsonify(texts)
+    except Exception:
+        logging.exception("Could not load site texts")
+        return jsonify({}), 200
+
+
+@app.route("/api/admin/texts", methods=["GET", "PUT", "OPTIONS"])
+def admin_texts():
+    if request.method == "OPTIONS":
+        return _json_options()
+    _, error = _require_admin()
+    if error:
+        return error
+    if not GITHUB_TOKEN:
+        return jsonify({"error": "admin_storage_not_configured"}), 503
+    try:
+        if request.method == "GET":
+            texts, _ = _github_file("site_texts.json")
+            return jsonify(texts)
+        body = request.get_json(silent=True) or {}
+        texts = body.get("texts")
+        if not isinstance(texts, dict) or len(texts) > 100:
+            return jsonify({"error": "invalid_texts"}), 400
+        clean = {}
+        for key, value in texts.items():
+            if not isinstance(key, str) or not key.replace("_", "").isalnum() or not isinstance(value, str) or len(value) > 1200:
+                return jsonify({"error": "invalid_text_entry"}), 400
+            clean[key] = value
+        _github_write_json("site_texts.json", clean, "Update website text from CBYT admin")
+        return jsonify({"ok": True})
+    except Exception:
+        logging.exception("Admin text update failed")
+        return jsonify({"error": "admin_write_failed"}), 503
+
+
+@app.route("/api/admin/promos", methods=["GET", "POST", "OPTIONS"])
+def admin_promos():
+    if request.method == "OPTIONS":
+        return _json_options()
+    _, error = _require_admin()
+    if error:
+        return error
+    if not GITHUB_TOKEN:
+        return jsonify({"error": "admin_storage_not_configured"}), 503
+    try:
+        promos, _ = _github_file("promo_codes.json")
+        if request.method == "GET":
+            safe = {k: {x: v for x, v in val.items() if x != "used_by"} for k, val in promos.items() if isinstance(val, dict)}
+            return jsonify(safe)
+        body = request.get_json(silent=True) or {}
+        code = str(body.get("code", "")).strip().upper()
+        if not code or len(code) > 32 or not all(ch.isalnum() or ch in "_-" for ch in code):
+            return jsonify({"error": "invalid_code"}), 400
+        if code in promos or f"#{code}" in promos:
+            return jsonify({"error": "code_exists"}), 409
+        coins, exp, vip_days, activations, per_user_limit = (int(body.get(k, 0)) for k in ("coins", "exp", "vip_days", "activations", "per_user_limit"))
+        if min(coins, exp, vip_days) < 0 or max(coins, exp, vip_days) > 1000000 or not 1 <= activations <= 1000000 or not 1 <= per_user_limit <= 100:
+            return jsonify({"error": "invalid_reward_or_limit"}), 400
+        if not any((coins, exp, vip_days)):
+            return jsonify({"error": "empty_reward"}), 400
+        promos[code] = {"coins": coins, "exp": exp, "cards": [], "vip_days": vip_days, "activations": activations, "used": 0, "used_by": [], "per_user_limit": per_user_limit, "youtuber": False, "expires_at": None, "time_from": None, "time_to": None}
+        _github_write_json("promo_codes.json", promos, f"Create CBYT promo code {code} from website admin")
+        return jsonify({"ok": True, "code": code})
+    except Exception:
+        logging.exception("Admin promo update failed")
+        return jsonify({"error": "admin_write_failed"}), 503
 
 
 def _expire_state():

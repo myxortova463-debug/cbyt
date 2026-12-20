@@ -20,6 +20,10 @@ services:
         sync: false
       - key: AUTH_BOT_USERNAME
         value: CBYTLoginBot
+      - key: ADMIN_TELEGRAM_ID
+        value: "5956091492"
+      - key: GITHUB_TOKEN
+        sync: false
       - key: SITE_ORIGIN
         value: https://myxortova463-debug.github.io
       - key: SITE_BASE_PATH
