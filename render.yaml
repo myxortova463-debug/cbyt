@@ -8,3 +8,23 @@ services:
     envVars:
       - key: BOT_TOKEN
         sync: false
+
+  - type: web
+    name: cbyt-login
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: python auth_server.py
+    healthCheckPath: /health
+    envVars:
+      - key: AUTH_BOT_TOKEN
+        sync: false
+      - key: AUTH_BOT_USERNAME
+        value: CBYTLoginBot
+      - key: SITE_ORIGIN
+        value: https://myxortova463-debug.github.io
+      - key: SITE_BASE_PATH
+        value: /cbyt/
+      - key: GITHUB_REPO
+        value: myxortova463-debug/cbyt
+      - key: GITHUB_BRANCH
+        value: main
