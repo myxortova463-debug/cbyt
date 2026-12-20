@@ -134,6 +134,42 @@ def _current_user() -> tuple[str | None, dict | None]:
         return None, None
 
 
+avatar_cache: dict[int, tuple[float, str | None]] = {}
+AVATAR_CACHE_TTL = 6 * 60 * 60
+
+
+def _telegram_avatar_data(uid: int) -> str | None:
+    if auth_bot is None:
+        return None
+    now = time.time()
+    cached = avatar_cache.get(uid)
+    if cached and now - cached[0] < AVATAR_CACHE_TTL:
+        return cached[1]
+    try:
+        from io import BytesIO
+        from PIL import Image
+
+        photos = auth_bot.get_user_profile_photos(uid, offset=0, limit=1)
+        if not photos.photos:
+            avatar_cache[uid] = (now, None)
+            return None
+        file_info = auth_bot.get_file(photos.photos[0][-1].file_id)
+        file_url = f"https://api.telegram.org/file/bot{AUTH_BOT_TOKEN}/{file_info.file_path}"
+        response = requests.get(file_url, timeout=12)
+        response.raise_for_status()
+        image = Image.open(BytesIO(response.content)).convert("RGB")
+        image.thumbnail((128, 128))
+        output = BytesIO()
+        image.save(output, format="JPEG", quality=78, optimize=True)
+        avatar = "data:image/jpeg;base64," + base64.b64encode(output.getvalue()).decode("ascii")
+        avatar_cache[uid] = (now, avatar)
+        return avatar
+    except Exception:
+        logging.exception("Could not load Telegram avatar for %s", uid)
+        avatar_cache[uid] = (now, None)
+        return None
+
+
 def _profile_payload(tg_profile: dict) -> dict:
     uid = int(tg_profile["id"])
     uid_key = str(uid)
@@ -166,6 +202,7 @@ def _profile_payload(tg_profile: dict) -> dict:
             "first_name": tg_profile.get("first_name", ""),
             "last_name": tg_profile.get("last_name", ""),
             "display_name": " ".join(x for x in [tg_profile.get("first_name", ""), tg_profile.get("last_name", "")] if x).strip(),
+            "avatar": _telegram_avatar_data(uid),
         },
         "stats": {
             "coins": coin_value,
