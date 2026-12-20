@@ -59,7 +59,7 @@ document.querySelectorAll('.rank-tab').forEach(btn=>btn.addEventListener('click'
 Object.assign(rankState,{coins:RANK_FALLBACK.coins,exp:RANK_FALLBACK.exp,winter:RANK_FALLBACK.winter,names:RANK_FALLBACK.names||{},updated:new Date(RANK_FALLBACK.generated)});renderRank();syncRank();setInterval(syncScores,60000);setInterval(syncNames,300000);
 </script><script>
 (()=>{
-const API='https://cbyt-login.onrender.com'; // If Render assigns another URL, replace this with that service URL.
+const API='https://cbytsite.onrender.com'; // If Render assigns another URL, replace this with that service URL.
 const SESSION_KEY='cbyt-login-session';const PENDING_KEY='cbyt-login-pending';
 const overlay=document.getElementById('auth-overlay'),openBtn=document.getElementById('auth-open'),closeBtn=document.getElementById('auth-close');
 const loginView=document.getElementById('auth-login-view'),profileView=document.getElementById('auth-profile-view'),statusEl=document.getElementById('auth-status'),startBtn=document.getElementById('auth-start');
