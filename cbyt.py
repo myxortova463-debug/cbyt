@@ -3379,14 +3379,15 @@ def _get_user_display_short(uid: int) -> str:
     if not isinstance(old, dict):
         old = {}
     now_ts = time.time()
-    name_fresh = bool(old.get("name")) and now_ts - float(old.get("checked_at", 0)) < PLAYER_NAME_CACHE_SECONDS
+    name_fresh = (old.get("display_name_version") == 2 and bool(old.get("name")) and now_ts - float(old.get("checked_at", 0)) < PLAYER_NAME_CACHE_SECONDS)
     avatar_fresh = "avatar_checked_at" in old and now_ts - float(old.get("avatar_checked_at", 0)) < PLAYER_AVATAR_CACHE_SECONDS
     if name_fresh and avatar_fresh:
         return str(old["name"])
 
     record = dict(old)
     if name_fresh:
-        display_name = str(old["name"])
+        display_name = str(old["name"]).lstrip("@")
+        record["name"] = display_name
     else:
         try:
             ch = bot.get_chat(uid)
@@ -3394,8 +3395,8 @@ def _get_user_display_short(uid: int) -> str:
             first = (getattr(ch, "first_name", None) or "").strip()
             last = (getattr(ch, "last_name", None) or "").strip()
             full_name = " ".join(part for part in (first, last) if part).strip()
-            display_name = f"@{username}" if username else (full_name or f"ID {uid}")
-            record.update({"name": display_name, "username": username or None, "checked_at": now_ts})
+            display_name = full_name or username or f"ID {uid}"
+            record.update({"name": display_name, "username": username or None, "checked_at": now_ts, "display_name_version": 2})
         except Exception as exc:
             logging.debug("[RANK NAME] Не удалось получить имя %s: %s", uid, exc)
             display_name = str(old.get("name") or f"ID {uid}")
