@@ -50,7 +50,7 @@
     },
     "5956091492": {
       "snowballs": 249,
-      "mandarins": 31250,
+      "mandarins": 0,
       "damage_level": 9,
       "mandarin_level": 2,
       "tree_level": 5,
@@ -583,6 +583,14 @@
       "mandarin_level": 0,
       "tree_level": 1,
       "last_throw": 1797767368.922821
+    },
+    "7516644079": {
+      "snowballs": 0,
+      "mandarins": 31250,
+      "damage_level": 0,
+      "mandarin_level": 0,
+      "tree_level": 1,
+      "last_throw": 0
     }
   },
   "boss": null,
