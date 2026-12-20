@@ -64,6 +64,7 @@ CARDS_DB_FILE        = "cards.json"
 USER_CARDS_FILE      = "user_cards.json"
 USER_COINS_FILE      = "user_coins.json"
 USER_EXP_FILE        = "user_exp.json"
+PLAYER_NAMES_FILE    = "player_names.json"
 USER_COOLDOWNS_FILE  = "user_cooldowns.json"
 ADMINS_FILE          = "admins.json"
 SETTINGS_FILE        = "bot_settings.json"
@@ -439,6 +440,8 @@ cards_db: dict = {}
 user_cards: dict = {}
 user_coins: dict = {}
 user_exp: dict = {}
+player_names: dict = {}
+_player_names_dirty = False
 user_cooldowns: dict = {}
 admins: set = set()
 settings: dict = {}
@@ -800,7 +803,7 @@ def _migrate_blocked(raw) -> dict:
 # ============ ЗАГРУЗКА ============
 
 def load_data() -> None:
-    global cards_db, user_cards, user_coins, user_exp, user_cooldowns
+    global cards_db, user_cards, user_coins, user_exp, player_names, _player_names_dirty, user_cooldowns
     global admins, settings, user_vip, user_vip_promos, user_bonus
     global promo_codes, youtuber_activated_by
     global user_upgrades, upgrade_costs, chat_activity, user_history
@@ -856,6 +859,10 @@ def load_data() -> None:
 
     raw = _load_file(USER_EXP_FILE, {})
     user_exp = {int(k): int(v) for k, v in raw.items()}
+
+    raw_names = _load_file(PLAYER_NAMES_FILE, {})
+    player_names = {str(k): v for k, v in raw_names.items() if isinstance(v, dict)} if isinstance(raw_names, dict) else {}
+    _player_names_dirty = False
 
     raw = _load_file(USER_COOLDOWNS_FILE, {})
     user_cooldowns = {}
@@ -967,9 +974,14 @@ def save_user_cards() -> None:
 
 def save_coins() -> None:
     _save(USER_COINS_FILE, {str(k): v for k, v in user_coins.items()})
+    refresh_leaderboard_names()
 
 def save_exp() -> None:
     _save(USER_EXP_FILE, {str(k): v for k, v in user_exp.items()})
+    refresh_leaderboard_names()
+
+def save_player_names() -> None:
+    _save(PLAYER_NAMES_FILE, player_names)
 
 def save_user_cooldowns() -> None:
     _save(USER_COOLDOWNS_FILE, {str(k): v.isoformat() for k, v in user_cooldowns.items()})
@@ -1536,6 +1548,7 @@ def _winter_defaults() -> dict:
 
 def save_winter() -> None:
     _save(WINTER_FILE, winter_data)
+    refresh_leaderboard_names()
 
 
 def winter_enabled(key: str) -> bool:
@@ -3322,13 +3335,50 @@ def profile_command(message):
 
 # ============ ТОП ИГРОКОВ ============
 
+PLAYER_NAME_CACHE_SECONDS = 6 * 60 * 60
+
 def _get_user_display_short(uid: int) -> str:
-    """Только имя, без @username."""
+    """Возвращает Telegram username, иначе имя профиля; кэширует публичную подпись."""
+    global _player_names_dirty
+    uid = int(uid)
+    key = str(uid)
+    old = player_names.get(key, {})
+    now_ts = time.time()
+    if isinstance(old, dict) and old.get("name") and now_ts - float(old.get("checked_at", 0)) < PLAYER_NAME_CACHE_SECONDS:
+        return str(old["name"])
     try:
         ch = bot.get_chat(uid)
-        return ch.first_name or f"ID {uid}"
+        username = (getattr(ch, "username", None) or "").lstrip("@")
+        first = (getattr(ch, "first_name", None) or "").strip()
+        last = (getattr(ch, "last_name", None) or "").strip()
+        full_name = " ".join(part for part in (first, last) if part).strip()
+        display_name = f"@{username}" if username else (full_name or f"ID {uid}")
+        record = {"name": display_name, "username": username or None, "checked_at": now_ts}
+        if record != old:
+            player_names[key] = record
+            _player_names_dirty = True
+        return display_name
     except Exception:
-        return f"ID {uid}"
+        return str(old.get("name") or f"ID {uid}") if isinstance(old, dict) else f"ID {uid}"
+
+
+def refresh_leaderboard_names() -> None:
+    """Обновляет имена текущих лидеров; публикует JSON только при изменениях."""
+    global _player_names_dirty
+    if not isinstance(player_names, dict):
+        return
+    ids = set()
+    for field in ("coins", "exp"):
+        ids.update(int(uid) for uid, _ in _get_top_players(field, 10))
+    winter_players = winter_data.get("players", {}) if isinstance(winter_data, dict) else {}
+    for metric in ("snowballs", "mandarins"):
+        ordered = sorted(winter_players.items(), key=lambda item: int(item[1].get(metric, 0)), reverse=True)[:10]
+        ids.update(int(uid) for uid, _ in ordered)
+    for uid in ids:
+        _get_user_display_short(uid)
+    if _player_names_dirty:
+        save_player_names()
+        _player_names_dirty = False
 
 
 def _get_top_players(field: str, limit: int = 10) -> list:
@@ -3386,6 +3436,7 @@ def top_command(message):
         text += f"\n{THICK_LINE}\n🍊 <b>ТОП ПО МАНДАРИНКАМ:</b>\n<blockquote>{'\n'.join(rows) if rows else 'Пока пусто'}</blockquote>"
     text += f"\n{THICK_LINE}"
 
+    refresh_leaderboard_names()
     bot.reply_to(message, text)
 
 # ============ VIP: ОПИСАНИЕ ============
@@ -11986,6 +12037,7 @@ def main():
     print("[START] Загрузка данных...")
     load_data()
     ensure_winter_season_event()
+    threading.Thread(target=refresh_leaderboard_names, name="leaderboard-names", daemon=True).start()
     _load_auctions()
     # Получаем username бота
     try:
