@@ -151,7 +151,15 @@
       "price": 350,
       "created_at": "2026-12-20T15:19:55.456222+03:00",
       "status": "active"
+    },
+    "19": {
+      "card_name": "Rashka-222",
+      "seller_id": 5956091492,
+      "seller_name": "Давід",
+      "price": 150,
+      "created_at": "2026-12-20T15:20:23.579637+03:00",
+      "status": "active"
     }
   },
-  "counter": 19
+  "counter": 20
 }
