@@ -36,6 +36,11 @@ except ImportError:
     QR_AVAILABLE = False
     print("[WARN] qrcode/pillow не установлены — QR не будет работать")
 
+try:
+    from PIL import Image as _PILImage
+except ImportError:
+    _PILImage = None
+
 # ============ КОНФИГ ============
 
 TOKEN = os.getenv("BOT_TOKEN") or os.getenv("TELEGRAM_BOT_TOKEN")
@@ -3336,30 +3341,72 @@ def profile_command(message):
 # ============ ТОП ИГРОКОВ ============
 
 PLAYER_NAME_CACHE_SECONDS = 6 * 60 * 60
+PLAYER_AVATAR_CACHE_SECONDS = 24 * 60 * 60
+
+
+def _get_user_avatar_data(uid: int) -> str | None:
+    """Возвращает компактный JPEG-avatar как data URI (токен бота остаётся на сервере)."""
+    if _PILImage is None:
+        return None
+    try:
+        photos = bot.get_user_profile_photos(uid, offset=0, limit=1)
+        if not photos or not photos.total_count or not photos.photos:
+            return None
+        photo = photos.photos[0][-1]
+        file_info = bot.get_file(photo.file_id)
+        file_url = f"https://api.telegram.org/file/bot{TOKEN}/{file_info.file_path}"
+        response = requests.get(file_url, timeout=12)
+        response.raise_for_status()
+        image = _PILImage.open(io.BytesIO(response.content)).convert("RGB")
+        resampling = getattr(_PILImage, "Resampling", _PILImage)
+        image.thumbnail((64, 64), resampling.LANCZOS)
+        output = io.BytesIO()
+        image.save(output, format="JPEG", quality=68, optimize=True, progressive=True)
+        encoded = base64.b64encode(output.getvalue()).decode("ascii")
+        return "data:image/jpeg;base64," + encoded
+    except Exception as exc:
+        logging.debug("[RANK AVATAR] Не удалось получить фото %s: %s", uid, exc)
+        return None
+
 
 def _get_user_display_short(uid: int) -> str:
-    """Возвращает Telegram username, иначе имя профиля; кэширует публичную подпись."""
+    """Обновляет публичный username/имя и фото профиля для рейтинга."""
     global _player_names_dirty
     uid = int(uid)
     key = str(uid)
     old = player_names.get(key, {})
+    if not isinstance(old, dict):
+        old = {}
     now_ts = time.time()
-    if isinstance(old, dict) and old.get("name") and now_ts - float(old.get("checked_at", 0)) < PLAYER_NAME_CACHE_SECONDS:
+    name_fresh = bool(old.get("name")) and now_ts - float(old.get("checked_at", 0)) < PLAYER_NAME_CACHE_SECONDS
+    avatar_fresh = "avatar_checked_at" in old and now_ts - float(old.get("avatar_checked_at", 0)) < PLAYER_AVATAR_CACHE_SECONDS
+    if name_fresh and avatar_fresh:
         return str(old["name"])
-    try:
-        ch = bot.get_chat(uid)
-        username = (getattr(ch, "username", None) or "").lstrip("@")
-        first = (getattr(ch, "first_name", None) or "").strip()
-        last = (getattr(ch, "last_name", None) or "").strip()
-        full_name = " ".join(part for part in (first, last) if part).strip()
-        display_name = f"@{username}" if username else (full_name or f"ID {uid}")
-        record = {"name": display_name, "username": username or None, "checked_at": now_ts}
-        if record != old:
-            player_names[key] = record
-            _player_names_dirty = True
-        return display_name
-    except Exception:
-        return str(old.get("name") or f"ID {uid}") if isinstance(old, dict) else f"ID {uid}"
+
+    record = dict(old)
+    if name_fresh:
+        display_name = str(old["name"])
+    else:
+        try:
+            ch = bot.get_chat(uid)
+            username = (getattr(ch, "username", None) or "").lstrip("@")
+            first = (getattr(ch, "first_name", None) or "").strip()
+            last = (getattr(ch, "last_name", None) or "").strip()
+            full_name = " ".join(part for part in (first, last) if part).strip()
+            display_name = f"@{username}" if username else (full_name or f"ID {uid}")
+            record.update({"name": display_name, "username": username or None, "checked_at": now_ts})
+        except Exception as exc:
+            logging.debug("[RANK NAME] Не удалось получить имя %s: %s", uid, exc)
+            display_name = str(old.get("name") or f"ID {uid}")
+
+    if not avatar_fresh:
+        record["avatar"] = _get_user_avatar_data(uid)
+        record["avatar_checked_at"] = now_ts
+
+    if record != old:
+        player_names[key] = record
+        _player_names_dirty = True
+    return display_name
 
 
 def refresh_leaderboard_names() -> None:
