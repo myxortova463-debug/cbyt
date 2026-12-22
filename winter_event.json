@@ -57,12 +57,12 @@
       "last_throw": 1797918021.562937
     },
     "8890762352": {
-      "snowballs": 6,
+      "snowballs": 7,
       "mandarins": 350,
       "damage_level": 0,
       "mandarin_level": 0,
       "tree_level": 1,
-      "last_throw": 1797499348.590322
+      "last_throw": 1797921593.126134
     },
     "416243181": {
       "snowballs": 2,
@@ -610,11 +610,15 @@
     }
   },
   "boss": {
-    "hp": 500000,
+    "hp": 499990,
     "max_hp": 500000,
     "ends_at": 1797921641.632651,
-    "damage": {},
-    "throws": {},
+    "damage": {
+      "8890762352": 10
+    },
+    "throws": {
+      "8890762352": 1
+    },
     "name": "❄️ Ледяной хранитель"
   },
   "next_boss_at": 1797923261.632651,
