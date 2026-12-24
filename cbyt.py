@@ -11989,11 +11989,9 @@ def telegram_watchdog_loop():
                 _health_state["telegram_checked"] = time.time()
                 _health_state["telegram_error"] = str(exc)[:300]
             logging.exception("[WATCHDOG] Telegram API check failed (%s/5)", failures)
-            # После 5 последовательных неудач завершаем процесс, чтобы Render
-            # мог поднять его заново вместо бесконечно зависшего экземпляра.
-            if failures >= 5:
-                logging.critical("[WATCHDOG] Telegram API unreachable 5 times; exiting for Render restart")
-                os._exit(1)
+            # Не завершаем процесс из-за временной сетевой ошибки: polling
+            # и сам выполнит повторное подключение, а Render health endpoint
+            # должен оставаться доступным. Повторная проверка — через 3 минуты.
         time.sleep(180)
 
 def start_health_server():

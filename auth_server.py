@@ -49,7 +49,7 @@ def _cors(response):
         response.headers["Access-Control-Allow-Origin"] = origin
         response.headers["Vary"] = "Origin"
         response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type, X-Login-Verifier"
-        response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, OPTIONS"
         response.headers["Access-Control-Max-Age"] = "600"
     response.headers["Cache-Control"] = "no-store"
     return response
@@ -280,12 +280,12 @@ def admin_texts():
     _, error = _require_admin()
     if error:
         return error
-    if not GITHUB_TOKEN:
-        return jsonify({"error": "admin_storage_not_configured"}), 503
     try:
         if request.method == "GET":
             texts, _ = _github_file("site_texts.json")
             return jsonify(texts)
+        if not GITHUB_TOKEN:
+            return jsonify({"error": "github_token_missing"}), 503
         body = request.get_json(silent=True) or {}
         texts = body.get("texts")
         if not isinstance(texts, dict) or len(texts) > 100:
@@ -297,6 +297,10 @@ def admin_texts():
             clean[key] = value
         _github_write_json("site_texts.json", clean, "Update website text from CBYT admin")
         return jsonify({"ok": True})
+    except requests.HTTPError as exc:
+        status = exc.response.status_code if exc.response is not None else 503
+        logging.exception("Admin text update failed")
+        return jsonify({"error": "github_access_denied" if status in (401, 403) else "admin_write_failed", "github_status": status}), 503
     except Exception:
         logging.exception("Admin text update failed")
         return jsonify({"error": "admin_write_failed"}), 503
@@ -309,9 +313,9 @@ def admin_promos():
     _, error = _require_admin()
     if error:
         return error
-    if not GITHUB_TOKEN:
-        return jsonify({"error": "admin_storage_not_configured"}), 503
     try:
+        if request.method == "POST" and not GITHUB_TOKEN:
+            return jsonify({"error": "github_token_missing"}), 503
         promos, _ = _github_file("promo_codes.json")
         if request.method == "GET":
             safe = {k: {x: v for x, v in val.items() if x != "used_by"} for k, val in promos.items() if isinstance(val, dict)}
@@ -330,6 +334,10 @@ def admin_promos():
         promos[code] = {"coins": coins, "exp": exp, "cards": [], "vip_days": vip_days, "activations": activations, "used": 0, "used_by": [], "per_user_limit": per_user_limit, "youtuber": False, "expires_at": None, "time_from": None, "time_to": None}
         _github_write_json("promo_codes.json", promos, f"Create CBYT promo code {code} from website admin")
         return jsonify({"ok": True, "code": code})
+    except requests.HTTPError as exc:
+        status = exc.response.status_code if exc.response is not None else 503
+        logging.exception("Admin promo update failed")
+        return jsonify({"error": "github_access_denied" if status in (401, 403) else "admin_write_failed", "github_status": status}), 503
     except Exception:
         logging.exception("Admin promo update failed")
         return jsonify({"error": "admin_write_failed"}), 503
