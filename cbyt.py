@@ -23,6 +23,7 @@ import re
 import sys
 import time
 import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
@@ -60,6 +61,8 @@ bot_username = ""
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN")
 GITHUB_REPO = os.getenv("GITHUB_REPO")
 GITHUB_BRANCH = "main"
+_github_read_cache = {}
+_github_read_lock = threading.Lock()
 
 if not GITHUB_TOKEN or not GITHUB_REPO:
     print("[WARN] GITHUB_TOKEN / GITHUB_REPO не заданы — работаю локально")
@@ -709,6 +712,10 @@ def get_upgrade_level(user_id: int, branch: str) -> int:
 
 def github_get_file(filename: str):
     """Скачивает JSON-файл из GitHub. Возвращает (obj, sha) или None."""
+    with _github_read_lock:
+        cached = _github_read_cache.get(filename)
+        if cached and time.time() - cached[0] < 15:
+            return cached[1]
     if not GITHUB_TOKEN or not GITHUB_REPO:
         return None
     url = f"https://api.github.com/repos/{GITHUB_REPO}/contents/{filename}"
@@ -719,10 +726,15 @@ def github_get_file(filename: str):
     try:
         r = requests.get(url, headers=headers, params={"ref": GITHUB_BRANCH}, timeout=10)
         if r.status_code != 200:
+            with _github_read_lock:
+                _github_read_cache[filename] = (time.time(), None)
             return None
         data = r.json()
         content = base64.b64decode(data["content"]).decode("utf-8")
-        return json.loads(content), data["sha"]
+        result = (json.loads(content), data["sha"])
+        with _github_read_lock:
+            _github_read_cache[filename] = (time.time(), result)
+        return result
     except Exception as e:
         print(f"[GITHUB GET] {filename}: {e}")
         return None
@@ -807,6 +819,30 @@ def _migrate_blocked(raw) -> dict:
     return {}
 
 # ============ ЗАГРУЗКА ============
+
+def _prefetch_github_data() -> None:
+    """Читает JSON GitHub параллельно, чтобы холодный запуск не ждал десятки таймаутов подряд."""
+    if not GITHUB_TOKEN or not GITHUB_REPO:
+        return
+    filenames = [
+        CARDS_DB_FILE, USER_CARDS_FILE, USER_COINS_FILE, USER_EXP_FILE,
+        PLAYER_NAMES_FILE, USER_COOLDOWNS_FILE, ADMINS_FILE, SETTINGS_FILE,
+        VIP_FILE, VIP_PROMOS_FILE, BONUS_FILE, PROMO_FILE, YOUTUBER_USERS_FILE,
+        UPGRADES_FILE, UPGRADE_COSTS_FILE, CHAT_ACTIVITY_FILE, HISTORY_FILE,
+        WHITELIST_FILE, TECH_MODE_FILE, FEATURES_FILE, BLOCKED_FILE,
+        REPORTS_FILE, BLOCK_HISTORY_FILE, DAILY_REWARDS_FILE, WINTER_FILE,
+    ]
+    started = time.time()
+    print(f"[LOAD] Параллельно загружаю {len(filenames)} файлов из GitHub...")
+    with ThreadPoolExecutor(max_workers=12, thread_name_prefix="github-load") as pool:
+        futures = [pool.submit(github_get_file, filename) for filename in filenames]
+        for future in as_completed(futures):
+            try:
+                future.result()
+            except Exception:
+                logging.exception("[LOAD] GitHub prefetch failed")
+    print(f"[LOAD] GitHub prefetch завершён за {time.time() - started:.1f} сек.")
+
 
 def load_data() -> None:
     global cards_db, user_cards, user_coins, user_exp, player_names, _player_names_dirty, user_cooldowns
@@ -12086,8 +12122,10 @@ def main():
         daemon=True,
     ).start()
 
-    # Загрузка данных
+    # Сначала параллельно читаем GitHub, чтобы первый запуск не зависал
+    # на последовательных HTTP-запросах к каждому JSON-файлу.
     print("[START] Загрузка данных...")
+    _prefetch_github_data()
     load_data()
     ensure_winter_season_event()
     threading.Thread(target=refresh_leaderboard_names, name="leaderboard-names", daemon=True).start()
