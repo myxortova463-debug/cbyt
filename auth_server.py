@@ -49,7 +49,7 @@ def _cors(response):
         response.headers["Access-Control-Allow-Origin"] = origin
         response.headers["Vary"] = "Origin"
         response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type, X-Login-Verifier"
-        response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, OPTIONS"
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
         response.headers["Access-Control-Max-Age"] = "600"
     response.headers["Cache-Control"] = "no-store"
     return response
@@ -112,7 +112,7 @@ def _b64url(raw: bytes) -> str:
 def _mint_session(profile: dict) -> str:
     # The bot token is a high-entropy server secret; no browser receives it.
     signing_key = AUTH_BOT_TOKEN.encode("utf-8")
-    payload = _b64url(json.dumps({"profile": profile, "exp": int(time.time()) + SESSION_TTL}, separators=(",", ":")).encode("utf-8"))
+    payload = _b64url(json.dumps({"profile": profile, "iat": int(time.time()), "exp": int(time.time()) + SESSION_TTL}, separators=(",", ":")).encode("utf-8"))
     signature = _b64url(hmac.new(signing_key, payload.encode("ascii"), hashlib.sha256).digest())
     return payload + "." + signature
 
@@ -130,6 +130,8 @@ def _current_user() -> tuple[str | None, dict | None]:
         decoded = base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))
         data = json.loads(decoded)
         if int(data.get("exp", 0)) <= time.time() or not isinstance(data.get("profile"), dict):
+            return None, None
+        if int(data.get("iat", 0)) < _revoked().get(str(data["profile"].get("id")), 0):
             return None, None
         return token, data["profile"]
     except Exception:
@@ -306,7 +308,7 @@ def admin_texts():
         return jsonify({"error": "admin_write_failed"}), 503
 
 
-@app.route("/api/admin/promos", methods=["GET", "POST", "OPTIONS"])
+@app.route("/api/admin/promos", methods=["GET", "POST", "DELETE", "OPTIONS"])
 def admin_promos():
     if request.method == "OPTIONS":
         return _json_options()
@@ -314,12 +316,18 @@ def admin_promos():
     if error:
         return error
     try:
-        if request.method == "POST" and not GITHUB_TOKEN:
+        if request.method != "GET" and not GITHUB_TOKEN:
             return jsonify({"error": "github_token_missing"}), 503
         promos, _ = _github_file("promo_codes.json")
         if request.method == "GET":
             safe = {k: {x: v for x, v in val.items() if x != "used_by"} for k, val in promos.items() if isinstance(val, dict)}
             return jsonify(safe)
+        if request.method == "DELETE":
+            code = request.args.get("code", "")
+            if promos.pop(code, None) is None:
+                return jsonify({"error": "code_not_found"}), 404
+            _github_write_json("promo_codes.json", promos, "Delete CBYT promo code from website admin")
+            return jsonify({"ok": True})
         body = request.get_json(silent=True) or {}
         code = str(body.get("code", "")).strip().upper()
         if not code or len(code) > 32 or not all(ch.isalnum() or ch in "_-" for ch in code):
@@ -341,6 +349,97 @@ def admin_promos():
     except Exception:
         logging.exception("Admin promo update failed")
         return jsonify({"error": "admin_write_failed"}), 503
+
+
+def _safe(name: str) -> dict:
+    try:
+        value = _get_data(name)
+        return value if isinstance(value, dict) else {}
+    except Exception:
+        return {}
+
+
+@app.route("/api/admin/overview", methods=["GET", "OPTIONS"])
+def admin_overview():
+    if request.method == "OPTIONS":
+        return _json_options()
+    _, error = _require_admin()
+    if error:
+        return error
+    coins, cards, reports = _safe("user_coins.json"), _safe("user_cards.json"), _safe("reports.json").get("reports", [])
+    return jsonify({
+        "stats": {
+            "Игроков": len(coins),
+            "Монет в игре": sum(int(v or 0) for v in coins.values()),
+            "Карт у игроков": sum(len(v) for v in cards.values()),
+            "Записей VIP": len(_safe("vip.json")),
+            "Блокировок": len(_safe("blocked_users.json")),
+            "Открытых жалоб": sum(r.get("status") == "open" for r in reports),
+        },
+        "reports": reports[-30:][::-1],
+        "off": [k for k, v in _safe("features.json").items() if v is False],
+        "games": _safe("bot_settings.json").get("games", {}),
+    })
+
+
+@app.route("/api/admin/player", methods=["GET", "OPTIONS"])
+def admin_player():
+    if request.method == "OPTIONS":
+        return _json_options()
+    _, error = _require_admin()
+    if error:
+        return error
+    query = request.args.get("q", "").strip().lstrip("@").casefold()
+    if not query:
+        return jsonify({"players": []})
+    coins, exp, cards = _safe("user_coins.json"), _safe("user_exp.json"), _safe("user_cards.json")
+    names, vip, blocked = _safe("player_names.json"), _safe("vip.json"), _safe("blocked_users.json")
+    found = []
+    for uid in sorted(set(coins) | set(exp) | set(names)):
+        info = names.get(uid)
+        info = info if isinstance(info, dict) else {"name": info}
+        if query != uid and query not in f"{info.get('name') or ''} {info.get('username') or ''}".casefold():
+            continue
+        ban = blocked.get(uid)
+        found.append({"id": uid, "name": info.get("name") or f"ID {uid}", "coins": coins.get(uid, 0), "exp": exp.get(uid, 0),
+                      "cards": len(cards.get(uid, [])), "vip": uid in vip,
+                      "blocked": (ban.get("reason") or "без причины") if isinstance(ban, dict) else None})
+        if len(found) == 10:
+            break
+    return jsonify({"players": found})
+
+
+REVOKED_FILE = "auth_revoked.json"
+revoked: dict[str, int] = {}
+revoked_loaded = 0.0
+
+
+def _revoked() -> dict[str, int]:
+    global revoked_loaded
+    if time.time() - revoked_loaded > 60:
+        try:
+            revoked.update(_github_file(REVOKED_FILE)[0])
+        except Exception:
+            logging.warning("Could not load revoked sessions")
+        revoked_loaded = time.time()
+    return revoked
+
+
+def _revoke_all(uid: int) -> bool:
+    _revoked()[str(uid)] = int(time.time()) + 1
+    try:
+        _github_write_json(REVOKED_FILE, revoked, "Revoke CBYT web sessions")
+        return True
+    except Exception:
+        logging.exception("Could not persist revoked sessions")
+        return False
+
+
+def _device(agent: str) -> str:
+    pick = lambda pairs, default: next((label for key, label in pairs if key in agent), default)
+    system = pick([("Android", "Android"), ("iPhone", "iPhone"), ("iPad", "iPad"), ("Windows", "Windows"), ("Mac OS", "macOS"), ("Linux", "Linux")], "неизвестная система")
+    browser = pick([("YaBrowser", "Яндекс Браузер"), ("Edg", "Edge"), ("OPR", "Opera"), ("Firefox", "Firefox"), ("Chrome", "Chrome"), ("Safari", "Safari")], "неизвестный браузер")
+    return f"{browser}, {system}"
 
 
 def _expire_state():
@@ -384,7 +483,12 @@ def auth_start():
         login_attempts[ip] = recent
         request_id = secrets.token_urlsafe(24)
         import hashlib
+        code = secrets.randbelow(90) + 10
         challenges[request_id] = {
+            "code": code,
+            "uid": None,
+            "device": _device(request.headers.get("User-Agent", "")),
+            "ip": ip.rsplit(".", 1)[0] + ".•••" if "." in ip else "скрыт",
             "verifier_hash": hashlib.sha256(verifier.encode("utf-8")).hexdigest(),
             "status": "pending",
             "created_at": now,
@@ -394,6 +498,7 @@ def auth_start():
         }
     return jsonify({
         "request_id": request_id,
+        "code": code,
         "expires_in": CHALLENGE_TTL,
         "login_url": f"https://t.me/{AUTH_BOT_USERNAME}?start=login_{request_id}",
     })
@@ -449,71 +554,85 @@ def auth_logout():
     return jsonify({"ok": True})
 
 
+def _button(text: str, **kwargs):
+    return telebot.types.InlineKeyboardButton(text, **kwargs)
+
+
 def _telegram_start(message):
-    if not message.from_user:
+    if not message.from_user or message.chat.type != "private":
         return
     parts = (message.text or "").split(maxsplit=1)
     payload = parts[1].strip() if len(parts) > 1 else ""
     if not payload.startswith("login_"):
-        auth_bot.reply_to(message, "Я подтверждаю безопасный вход на сайт CBYT. Начните вход с сайта, затем нажмите кнопку подтверждения здесь.")
+        markup = telebot.types.InlineKeyboardMarkup(row_width=1)
+        markup.add(_button("🌐 Открыть сайт CBYT", url=ALLOWED_ORIGIN + SITE_BASE_PATH),
+                   _button("🚪 Выйти на всех устройствах", callback_data="logout_all"))
+        auth_bot.send_message(message.chat.id, "🔐 <b>Вход на сайт CBYT</b>\n\n1. Нажми «Войти» на сайте.\n2. Открой меня по кнопке оттуда.\n3. Выбери число, которое показывает сайт.", reply_markup=markup)
         return
-    request_id = payload[6:]
+    request_id, user = payload[6:], message.from_user
     _expire_state()
     with lock:
         challenge = challenges.get(request_id)
-        valid = bool(challenge and challenge["status"] == "pending" and challenge["expires_at"] > time.time())
+        valid = bool(challenge and challenge["status"] == "pending" and challenge["uid"] in (None, user.id))
+        if valid:
+            challenge["uid"] = user.id
     if not valid:
-        auth_bot.reply_to(message, "Ссылка входа устарела или уже использована. Вернитесь на сайт и запросите новую.")
+        auth_bot.reply_to(message, "⌛ Ссылка устарела или уже использована. Вернись на сайт и запроси новую.")
         return
-    user = message.from_user
-    name = " ".join(x for x in [user.first_name or "", user.last_name or ""] if x).strip() or "ваш Telegram-аккаунт"
-    text = (
-        "<b>Подтвердить вход на CBYT?</b>\n\n"
-        f"Аккаунт: <b>{html.escape(name)}</b>\n"
-        f"Username: <b>{html.escape('@' + user.username if user.username else 'не указан')}</b>\n\n"
-        "Сайт получит ваш Telegram ID, имя, username, игровой рейтинг и коллекцию карт. "
-        "Пароль и номер телефона не передаются. Подтверждайте только запрос, который вы сами начали на сайте."
-    )
-    markup = telebot.types.InlineKeyboardMarkup(row_width=2)
-    markup.add(
-        telebot.types.InlineKeyboardButton("Подтвердить вход", callback_data=f"login_yes:{request_id}"),
-        telebot.types.InlineKeyboardButton("Отмена", callback_data=f"login_no:{request_id}"),
-    )
-    auth_bot.send_message(message.chat.id, text, reply_markup=markup)
+    options = {challenge["code"]}
+    while len(options) < 4:
+        options.add(secrets.randbelow(90) + 10)
+    markup = telebot.types.InlineKeyboardMarkup(row_width=4)
+    markup.add(*[_button(str(n), callback_data=f"login_pick:{request_id}:{n}") for n in sorted(options)])
+    markup.add(_button("🚫 Это не я", callback_data=f"login_no:{request_id}"))
+    name = html.escape(" ".join(x for x in [user.first_name, user.last_name] if x))
+    left = max(1, int((challenge["expires_at"] - time.time()) // 60))
+    auth_bot.send_message(message.chat.id, (
+        "🔐 <b>Запрос на вход в CBYT</b>\n\n"
+        f"👤 Аккаунт: <b>{name}</b>\n"
+        f"💻 Устройство: <b>{html.escape(challenge['device'])}</b>\n"
+        f"🌐 IP: <code>{html.escape(challenge['ip'])}</code>\n"
+        f"⏳ Осталось: около {left} мин.\n\n"
+        "<b>Нажми число, которое видишь на сайте.</b>\n\n"
+        "⚠️ Если ссылку или число тебе прислал другой человек, нажми «Это не я»: иначе он войдёт в твой аккаунт."
+    ), reply_markup=markup)
+
+
+def _telegram_logout(message):
+    if message.from_user and message.chat.type == "private":
+        saved = _revoke_all(message.from_user.id)
+        auth_bot.reply_to(message, "🚪 Все сеансы завершены." if saved else "🚪 Сеансы завершены до перезапуска сервера: не удалось сохранить в GitHub.")
 
 
 def _telegram_callback(call):
-    data = call.data or ""
-    if not data.startswith(("login_yes:", "login_no:")):
-        auth_bot.answer_callback_query(call.id)
+    data, user = call.data or "", call.from_user
+    if data == "logout_all":
+        saved = _revoke_all(user.id)
+        auth_bot.answer_callback_query(call.id, "Все сеансы завершены" if saved else "Завершены до перезапуска сервера", show_alert=True)
         return
-    decision, request_id = data.split(":", 1)
-    user = call.from_user
+    parts = data.split(":")
+    request_id = parts[1] if len(parts) > 1 else ""
     with lock:
         challenge = challenges.get(request_id)
-        if not challenge or challenge["expires_at"] <= time.time() or challenge["status"] != "pending":
-            auth_bot.answer_callback_query(call.id, "Ссылка входа истекла. Начните заново на сайте.", show_alert=True)
+        if not challenge or challenge["expires_at"] <= time.time() or challenge["status"] != "pending" or challenge["uid"] != user.id:
+            auth_bot.answer_callback_query(call.id, "Запрос устарел. Начни вход заново на сайте.", show_alert=True)
             return
-        if decision == "login_no":
-            challenge["status"] = "denied"
-        else:
-            challenge["profile"] = {
-                "id": int(user.id),
-                "username": user.username,
-                "first_name": user.first_name or "",
-                "last_name": user.last_name or "",
-            }
+        if parts[0] == "login_pick" and parts[-1] == str(challenge["code"]):
+            challenge["profile"] = {"id": int(user.id), "username": user.username, "first_name": user.first_name or "", "last_name": user.last_name or ""}
             challenge["status"] = "approved"
-    if decision == "login_yes":
-        auth_bot.answer_callback_query(call.id, "Вход подтверждён")
-        final_text = "Вход подтверждён. Вернитесь на сайт CBYT."
-    else:
-        auth_bot.answer_callback_query(call.id, "Вход отменён")
-        final_text = "Вход отменён. Если это были не вы, ничего делать не нужно."
+            text = "✅ <b>Вход подтверждён.</b> Вернись на сайт.\n\nЕсли это был не ты, заверши все сеансы."
+        else:
+            challenge["status"] = "denied"
+            text = "❌ <b>Число не совпало, вход отклонён.</b> Начни заново на сайте." if parts[0] == "login_pick" else "🛡 <b>Вход отклонён.</b> Доступ никто не получил."
+    markup = None
+    if challenge["status"] == "approved":
+        markup = telebot.types.InlineKeyboardMarkup()
+        markup.add(_button("🚪 Выйти на всех устройствах", callback_data="logout_all"))
+    auth_bot.answer_callback_query(call.id)
     try:
-        auth_bot.edit_message_text(final_text, call.message.chat.id, call.message.message_id)
+        auth_bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=markup)
     except Exception:
-        pass
+        logging.warning("Could not edit confirmation message")
 
 
 def _auth_polling_loop():
@@ -535,7 +654,8 @@ def main():
     else:
         auth_bot = telebot.TeleBot(AUTH_BOT_TOKEN, parse_mode="HTML")
         auth_bot.message_handler(commands=["start"])(_telegram_start)
-        auth_bot.callback_query_handler(func=lambda call: (call.data or "").startswith(("login_yes:", "login_no:")))(_telegram_callback)
+        auth_bot.message_handler(commands=["logout"])(_telegram_logout)
+        auth_bot.callback_query_handler(func=lambda call: (call.data or "").startswith(("login_", "logout_all")))(_telegram_callback)
         threading.Thread(target=_auth_polling_loop, name="cbyt-auth-bot", daemon=True).start()
         logging.info("Telegram confirmation bot started: @%s", AUTH_BOT_USERNAME)
     port = int(os.environ.get("PORT", "10000"))
