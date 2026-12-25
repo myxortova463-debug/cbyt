@@ -206,34 +206,7 @@ def _default_texts() -> dict:
             "или играть в личном чате с ботом</b>\n"
             "Узнать все функции можно по команде /help"
         ),
-        "help": (
-            "❄️ <b>CBYT · ПОМОЩЬ И ПОДДЕРЖКА</b>\n"
-            "<i>Добро пожаловать в зимний сезон!</i>\n\n"
-            "🎮 <b>Обычные команды</b>\n"
-            "<blockquote>"
-            "• /start — Приветствие\n"
-            "• /countryball — Получить карточку\n"
-            "• /inventory — Ваш инвентарь\n"
-            "• /profile — Ваш профиль\n"
-            "• /top — Общий рейтинг\n"
-            "• /bonus — Бонус за подписку\n"
-            "• /daily — Ежедневная награда\n"
-            "• /vip — Купить VIP\n"
-            "• /upgrade — Обычная прокачка\n"
-            "• /trade — Передача валют и карт\n"
-            "• /auction — Аукцион карт\n"
-            "• промо #КОД — Активировать промокод\n"
-            "• /help — Эта справка\n"
-            "</blockquote>\n\n"
-            "🎄 <b>НОВОГОДНИЕ КОМАНДЫ</b>\n"
-            "<blockquote>"
-            "❄️ /winter — Зимний профиль\n"
-            "☃️ /throw — Бросить снежок в босса\n"
-            "⚒ /winterupgrade — Зимние улучшения\n"
-            "🎄 /tree — Новогодняя ёлка\n"
-            "</blockquote>\n\n"
-            + THICK_LINE
-        ),
+        "help": "❄️ <b>CBYT · ПОМОЩЬ И ПОДДЕРЖКА</b>",
         # ---- CARD ----
         "card_caption": "👤 {name}, Вам выпала карточка «{card}»",
         "card_quote": (
@@ -717,8 +690,25 @@ def get_upgrade_level(user_id: int, branch: str) -> int:
     
 # ============ GITHUB-ХРАНИЛИЩЕ ============
 
+_gh_pending: dict = {}
+_gh_broken: set = set()
+_gh_state = {"loading": True}
+_gh_lock = threading.Lock()
+_gh_flush_lock = threading.Lock()
+
+
+def _gh_mark(filename: str, status: int) -> None:
+    # если файл не прочитался при запуске, не затираем его старой копией
+    if _gh_state["loading"] and status != 404:
+        _gh_broken.add(filename)
+        print(f"[GITHUB GET] {filename}: HTTP {status}")
+
+
 def github_get_file(filename: str):
     """Скачивает JSON-файл из GitHub. Возвращает (obj, sha) или None."""
+    pending = _gh_pending.get(filename)
+    if pending is not None:
+        return json.loads(pending), ""
     with _github_read_lock:
         cached = _github_read_cache.get(filename)
         if cached and time.time() - cached[0] < 15:
@@ -733,48 +723,102 @@ def github_get_file(filename: str):
     try:
         r = requests.get(url, headers=headers, params={"ref": GITHUB_BRANCH}, timeout=10)
         if r.status_code != 200:
+            _gh_mark(filename, r.status_code)
             with _github_read_lock:
                 _github_read_cache[filename] = (time.time(), None)
             return None
         data = r.json()
-        content = base64.b64decode(data["content"]).decode("utf-8")
+        if data.get("content"):
+            content = base64.b64decode(data["content"]).decode("utf-8")
+        else:  # файлы больше 1 МБ приходят без content
+            raw = requests.get(url, headers={**headers, "Accept": "application/vnd.github.raw+json"}, params={"ref": GITHUB_BRANCH}, timeout=40)
+            raw.raise_for_status()
+            content = raw.content.decode("utf-8")
         result = (json.loads(content), data["sha"])
         with _github_read_lock:
             _github_read_cache[filename] = (time.time(), result)
         return result
     except Exception as e:
         print(f"[GITHUB GET] {filename}: {e}")
+        _gh_mark(filename, 0)
         return None
 
 
 def github_save_file(filename: str, obj) -> bool:
-    if not GITHUB_TOKEN or not GITHUB_REPO:
+    """Ставит файл в очередь: github_flush_loop пишет всё одним коммитом."""
+    if not GITHUB_TOKEN or not GITHUB_REPO or filename in _gh_broken:
         return False
-    url = f"https://api.github.com/repos/{GITHUB_REPO}/contents/{filename}"
-    headers = {
-        "Authorization": f"Bearer {GITHUB_TOKEN}",
-        "Accept": "application/vnd.github+json",
-    }
-    try:
-        r = requests.get(url, headers=headers, params={"ref": GITHUB_BRANCH}, timeout=10)
-        sha = r.json()["sha"] if r.status_code == 200 else None
-
-        content = json.dumps(obj, ensure_ascii=False, indent=2)
-        encoded = base64.b64encode(content.encode("utf-8")).decode("utf-8")
-
-        payload = {
-            "message": f"update {filename} [skip render]",
-            "content": encoded,
-            "branch": GITHUB_BRANCH,
-        }
-        if sha:
-            payload["sha"] = sha
-
-        r = requests.put(url, headers=headers, json=payload, timeout=10)
-        return r.status_code in (200, 201)
-    except Exception as e:
-        print(f"[GITHUB SAVE] {filename}: {e}")
+    for _ in range(5):
+        try:
+            content = json.dumps(obj, ensure_ascii=False, indent=2)
+            break
+        except RuntimeError:  # словарь меняется другим потоком
+            time.sleep(0.05)
+    else:
         return False
+    with _gh_lock:
+        _gh_pending[filename] = content
+    return True
+
+
+def flush_github() -> None:
+    with _gh_flush_lock:
+        with _gh_lock:
+            batch = dict(_gh_pending)
+        if not batch:
+            return
+        base = f"https://api.github.com/repos/{GITHUB_REPO}/git"
+        headers = {"Authorization": f"Bearer {GITHUB_TOKEN}", "Accept": "application/vnd.github+json"}
+
+        def call(method, path, **kwargs):
+            r = requests.request(method, base + path, headers=headers, timeout=60, **kwargs)
+            if r.status_code >= 300:
+                raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
+            return r.json()
+
+        head = call("GET", f"/ref/heads/{GITHUB_BRANCH}")["object"]["sha"]
+        tree = call("GET", f"/commits/{head}")["tree"]["sha"]
+        files = [{"path": n, "mode": "100644", "type": "blob", "content": c} for n, c in batch.items()]
+        tree = call("POST", "/trees", json={"base_tree": tree, "tree": files})["sha"]
+        commit = call("POST", "/commits", json={"message": f"update {len(batch)} data files [skip render]", "tree": tree, "parents": [head]})["sha"]
+        call("PATCH", f"/refs/heads/{GITHUB_BRANCH}", json={"sha": commit})
+        with _gh_lock:
+            for name, content in batch.items():
+                if _gh_pending.get(name) is content:
+                    del _gh_pending[name]
+                    _github_read_cache.pop(name, None)
+
+
+def github_retry_broken() -> None:
+    for name in list(_gh_broken):
+        time.sleep(2)
+        _github_read_cache.pop(name, None)
+        if github_get_file(name):
+            _gh_broken.discard(name)
+
+
+def github_flush_loop() -> None:
+    delay, alerted = 45, 0.0
+    while True:
+        time.sleep(delay)
+        problem = None
+        try:
+            flush_github()
+            delay = 45
+        except Exception as e:
+            problem = f"запись не прошла: {e}"
+            delay = min(delay * 2, 600)
+        if _gh_broken:
+            problem = f"не прочитаны и не записываются (перезапусти бота): {', '.join(sorted(_gh_broken))}"
+        if problem:
+            logging.error("[GITHUB] %s", problem)
+            if time.time() - alerted > 3600:
+                alerted = time.time()
+                try:
+                    bot.send_message(CREATOR_ID, "⚠️ GitHub: " + escape_html(problem))
+                except Exception:
+                    logging.exception("[GITHUB] не удалось предупредить создателя")
+
 
 # ============ ЛОКАЛЬНЫЕ ФАЙЛЫ (fallback) ============
 
@@ -1104,6 +1148,298 @@ def save_reports() -> None:
     
 # ============ FSM СОСТОЯНИЯ (вместо aiogram StatesGroup) ============
 # В aiogram были классы с State(), здесь — просто строковые константы.
+
+# ============ АПГРЕЙДЕРЫ: настраиваемые ветки и уровни ============
+UPGRADE_BASE = {k: {"title": t, "effect": k, "step": 5, "cap": 50}
+                for k, t in (("cooldown", "⏱ Кулдаун карт"), ("coins", "💸 Монетки"), ("exp", "💎 Опыт"))}
+WINTER_GROUPS = {"damage": "Урон снежка", "mandarin": "Множитель мандаринок", "tree": "Ёлка"}
+
+
+def upgrade_branches() -> dict:
+    return {**UPGRADE_BASE, **settings.get("upgrade_branches", {})}
+
+
+def branch_bonus(user_id: int, key: str) -> float:
+    br = upgrade_branches().get(key)
+    return min(br["step"] * get_upgrade_level(user_id, key), br["cap"]) if br else 0
+
+
+def get_upgrade_bonus(user_id: int, effect: str) -> float:
+    total = sum(branch_bonus(user_id, k) for k, br in upgrade_branches().items() if br["effect"] == effect)
+    return min(total, 90 if effect == "cooldown" else 1000) / 100
+
+
+def _wmax(group: str) -> int:
+    prices = winter_data.get("prices", {}).get(group, _winter_defaults()["prices"].get(group, []))
+    return len(prices) + (1 if group == "tree" else 0)
+
+
+def _levels(key: str) -> list:
+    if key.startswith("w_"):
+        return winter_data.setdefault("prices", {}).setdefault(key[2:], list(_winter_defaults()["prices"].get(key[2:], [])))
+    return upgrade_costs.setdefault(key, [])
+
+
+def _mults(key: str):
+    if key not in ("w_tree", "w_mandarin"):
+        return None
+    group = key[2:]
+    values = winter_data.setdefault("multipliers", {}).setdefault(group, list(_winter_defaults()["multipliers"][group]))
+    while len(values) < len(_levels(key)) + 1:
+        values.append(values[-1] if values else 1)
+    return values
+
+
+def _upa_save(key: str) -> None:
+    save_winter() if key.startswith("w_") else save_upgrade_costs()
+
+
+def _upa_show(chat_id: int, message_id: int = None, key: str = None) -> None:
+    kb = InlineKeyboardMarkup()
+    btn = lambda text, data: kb.add(InlineKeyboardButton(text=text, callback_data=data))
+    if key is None:
+        text = "⚡ <b>АПГРЕЙДЕРЫ</b>\nОбычный и зимний. Выбери прокачку:"
+        for k, br in upgrade_branches().items():
+            btn(f"⚡ {br['title']} · {len(_levels(k))} ур.", f"upa:open:{k}")
+        for g, title in WINTER_GROUPS.items():
+            btn(f"❄️ {title} · {len(_levels('w_' + g))} ур.", f"upa:open:w_{g}")
+        btn("➕ Новая прокачка", "upa:new:-")
+    else:
+        mults = _mults(key)
+        lines = [f"{i + 1}. {int(p):,}" + (f" · x{mults[i + 1]}" if mults else "") for i, p in enumerate(_levels(key))]
+        br = upgrade_branches().get(key)
+        title = br["title"] if br else WINTER_GROUPS[key[2:]]
+        info = f"\nБонус: {br['step']}% за уровень, максимум {br['cap']}%" if br else ""
+        text = f"⚡ <b>{escape_html(title)}</b>{info}\n\n" + ("\n".join(lines[-60:]) or "Уровней нет")
+        btn("➕ Добавить уровни", f"upa:add:{key}")
+        btn("✏️ Изменить уровень", f"upa:edit:{key}")
+        btn("➖ Удалить последний", f"upa:pop:{key}")
+        if br:
+            btn("📈 Бонус и максимум", f"upa:step:{key}")
+        if br and key not in UPGRADE_BASE:
+            btn("🗑 Удалить прокачку", f"upa:del:{key}")
+        btn("🔙 Назад", "upa:menu:-")
+    if message_id:
+        safe_edit_text(chat_id, message_id, text, kb)
+    else:
+        bot.send_message(chat_id, text, reply_markup=kb)
+
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("upa:"))
+def upa_callback(call):
+    uid = call.from_user.id
+    bot.answer_callback_query(call.id)
+    if not is_admin(uid):
+        return
+    _, action, key = call.data.split(":")
+    chat_id, mid = call.message.chat.id, call.message.message_id
+    prompts = {
+        "add": "Цены новых уровней через пробел. Для ёлки и мандаринок: по строке «цена множитель».",
+        "edit": "Пришли «номер цена» (для ёлки и мандаринок можно добавить множитель).",
+        "step": "Пришли «процент_за_уровень максимум», например: 3 80",
+        "new": "Пришли: название | эффект (coins, exp или cooldown) | % за уровень | максимум % | цены через пробел\nПример: Удача торговца | coins | 2 | 60 | 1000 3000 9000",
+    }
+    if action in prompts:
+        set_state(uid, "upa_input", action=action, key=key)
+        bot.send_message(chat_id, prompts[action] + "\nОтмена: /cancel", parse_mode=None)
+        return
+    if action == "pop" and _levels(key):
+        _levels(key).pop()
+        mults = winter_data.get("multipliers", {}).get(key[2:]) if key in ("w_tree", "w_mandarin") else None
+        if mults:
+            del mults[len(_levels(key)) + 1:]
+        _upa_save(key)
+    if action == "del":
+        settings.get("upgrade_branches", {}).pop(key, None)
+        upgrade_costs.pop(key, None)
+        save_settings()
+        save_upgrade_costs()
+        action = "menu"
+    _upa_show(chat_id, mid, None if action == "menu" else key)
+
+
+@bot.message_handler(func=check_state("upa_input"))
+def upa_input(message):
+    uid, raw = message.from_user.id, (message.text or "").strip()
+    data = get_state_data(uid)
+    if not is_admin(uid) or raw.startswith("/"):
+        clear_state(uid)
+        bot.reply_to(message, "Отменено.")
+        return
+    action, key = data["action"], data["key"]
+    try:
+        if action == "new":
+            title, effect, step, cap, prices = [p.strip() for p in raw.split("|")]
+            prices = [int(p) for p in prices.split()]
+            step, cap = float(step), float(cap)
+            assert title and effect in ("coins", "exp", "cooldown") and prices and min(prices) >= 0 and step > 0 and cap > 0
+            key = f"x{int(time.time())}"
+            settings.setdefault("upgrade_branches", {})[key] = {"title": title[:40], "effect": effect, "step": step, "cap": cap}
+            upgrade_costs[key] = prices
+            save_settings()
+        elif action == "step":
+            step, cap = map(float, raw.split())
+            assert step > 0 and cap > 0
+            settings.setdefault("upgrade_branches", {})[key] = {**upgrade_branches()[key], "step": step, "cap": cap}
+            save_settings()
+        elif action == "edit":
+            parts = raw.split()
+            i, price = int(parts[0]) - 1, int(parts[1])
+            assert 0 <= i < len(_levels(key)) and price >= 0
+            mults = _mults(key)
+            if mults and len(parts) > 2:
+                assert float(parts[2]) > 0
+                mults[i + 1] = float(parts[2])
+            _levels(key)[i] = price
+        elif _mults(key) is None:
+            prices = [int(p) for p in raw.split()]
+            assert min(prices) >= 0
+            _levels(key).extend(prices)
+        else:
+            rows = [line.split() for line in raw.splitlines() if line.strip()]
+            rows = [(int(r[0]), float(r[1])) for r in rows]
+            assert all(p >= 0 and m > 0 for p, m in rows)
+            for price, mult in rows:
+                mults = _mults(key)
+                del mults[len(_levels(key)) + 1:]
+                _levels(key).append(price)
+                mults.append(mult)
+    except Exception:
+        bot.reply_to(message, "❌ Не понял формат. Попробуй ещё раз или /cancel")
+        return
+    _upa_save(key)
+    clear_state(uid)
+    _upa_show(message.chat.id, key=key)
+
+
+# ============ РЕДАКТОР: замена любого текста и кнопки ============
+def _replaced(text):
+    if not isinstance(text, str) or text.startswith("\u2063"):
+        return text
+    for old, new in (settings.get("replacements") or {}).items():
+        text = text.replace(old, new)
+    return text
+
+
+_button_init = InlineKeyboardButton.__init__
+
+
+def _patched_button_init(self, text, *args, **kwargs):
+    _button_init(self, _replaced(text), *args, **kwargs)
+
+
+InlineKeyboardButton.__init__ = _patched_button_init
+
+
+def _patch_sender(name: str, index: int, keyword: str) -> None:
+    original = getattr(bot, name)
+
+    def wrapper(*args, **kwargs):
+        args = list(args)
+        if len(args) > index:
+            args[index] = _replaced(args[index])
+        elif keyword in kwargs:
+            kwargs[keyword] = _replaced(kwargs[keyword])
+        return original(*args, **kwargs)
+
+    setattr(bot, name, wrapper)
+
+
+for _spec in (("send_message", 1, "text"), ("edit_message_text", 0, "text"), ("send_photo", 2, "caption"),
+              ("send_animation", 99, "caption"), ("answer_callback_query", 1, "text")):
+    _patch_sender(*_spec)
+
+
+def _rep_menu(chat_id: int, message_id: int = None) -> None:
+    kb = InlineKeyboardMarkup()
+    kb.add(InlineKeyboardButton(text="➕ Добавить замену", callback_data="rep:add:-"))
+    for i, (old, new) in enumerate(list(settings.get("replacements", {}).items())[:40]):
+        kb.add(InlineKeyboardButton(text=f"\u2063🗑 {old[:20]} → {new[:20]}", callback_data=f"rep:del:{i}"))
+    text = "\u2063🔤 <b>ЗАМЕНА ТЕКСТОВ</b>\nМеняет любую фразу в сообщениях, уведомлениях и на кнопках."
+    if message_id:
+        safe_edit_text(chat_id, message_id, text, kb)
+    else:
+        bot.send_message(chat_id, text, reply_markup=kb)
+
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("rep:"))
+def rep_callback(call):
+    uid = call.from_user.id
+    bot.answer_callback_query(call.id)
+    if not is_admin(uid):
+        return
+    _, action, arg = call.data.split(":")
+    if action == "add":
+        set_state(uid, "rep_old")
+        bot.send_message(call.message.chat.id, "Пришли фразу, которую заменить, точно как она написана. Отмена: /cancel")
+        return
+    reps = settings.setdefault("replacements", {})
+    if action == "del" and int(arg) < len(reps):
+        del reps[list(reps)[int(arg)]]
+        save_settings()
+    _rep_menu(call.message.chat.id, call.message.message_id)
+
+
+@bot.message_handler(func=check_state("rep_old"))
+def rep_old(message):
+    uid, raw = message.from_user.id, message.text or ""
+    if not is_admin(uid) or raw.startswith("/") or len(raw) < 2:
+        clear_state(uid)
+        bot.reply_to(message, "Отменено. Фраза должна быть от 2 символов.")
+        return
+    set_state(uid, "rep_new", old=raw)
+    bot.reply_to(message, "Теперь пришли новый текст.")
+
+
+@bot.message_handler(func=check_state("rep_new"))
+def rep_new(message):
+    uid, raw = message.from_user.id, message.text or ""
+    old = get_state_data(uid).get("old")
+    clear_state(uid)
+    if not is_admin(uid) or not old or not raw or raw == "/cancel":
+        bot.reply_to(message, "Отменено.")
+        return
+    settings.setdefault("replacements", {})[old] = raw
+    save_settings()
+    _rep_menu(message.chat.id)
+
+
+# ============ ОФОРМЛЕНИЕ ГИФОК ============
+def _decorate(frames):
+    w, h = frames[0].size
+    W, H, n = w + 40, h + 92, len(frames)
+    rnd = random.Random(5)
+    snow = [(rnd.randrange(W), rnd.randrange(H), rnd.choice((1, 2, 3))) for _ in range(60)]
+    bg = _GImage.new("RGB", (W, H))
+    draw = _GDraw.Draw(bg)
+    for y in range(H):
+        t = y / H
+        draw.line((0, y, W, y), fill=(int(14 + 60 * t), int(16 + 8 * t), int(54 + 50 * t)))
+    mask = _GImage.new("L", (w, h), 0)
+    _GDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), 18, fill=255)
+    try:
+        from PIL import ImageFont
+        font = ImageFont.load_default(size=24)
+    except Exception:
+        font = None
+    out = []
+    for i, frame in enumerate(frames):
+        img = bg.copy()
+        d = _GDraw.Draw(img)
+        for x, y, r in snow:
+            yy = (y + i * r * 3) % H
+            d.ellipse((x - r, yy - r, x + r, yy + r), fill=(170, 190, 255))
+        for grow, color in ((10, (90, 55, 90)), (7, (175, 115, 30)), (4, (255, 208, 75))):
+            d.rounded_rectangle((20 - grow, 62 - grow, 20 + w + grow, 62 + h + grow), 18 + grow, fill=color)
+        img.paste(frame.convert("RGB"), (20, 62), mask)
+        for k, x in enumerate(range(22, W - 16, 24)):
+            lit = (k + i) % 3 == 0 or i == n - 1
+            d.ellipse((x, H - 16, x + 9, H - 7), fill=(255, 228, 120) if lit else (110, 80, 140))
+        if font:
+            d.text((W // 2, 28), "CBYT CASINO", fill=(255, 220, 100), font=font, anchor="mm", stroke_width=2, stroke_fill=(130, 20, 65))
+        out.append(img)
+    return out
+
 
 class S:
     ADD_CARD_NAME = "add_card_name"
@@ -1630,19 +1966,19 @@ def winter_tree_mult(player: dict, force: bool = False) -> float:
     if not force and not winter_enabled("tree_enabled"):
         return 1.0
     values = winter_data.get("multipliers", {}).get("tree", [1.00, 1.05, 1.10, 1.15, 1.20])
-    level = max(1, min(5, int(player.get("tree_level", 1))))
-    try: return max(0.01, float(values[level - 1]))
+    level = max(1, min(_wmax("tree"), int(player.get("tree_level", 1))))
+    try: return max(0.01, float(values[min(level, len(values)) - 1]))
     except Exception: return 1.0 + 0.05 * (level - 1)
 
 
 def winter_damage(player: dict) -> int:
-    return 10 * (2 ** max(0, min(9, int(player.get("damage_level", 0)))))
+    return 10 * (2 ** max(0, min(_wmax("damage"), 40, int(player.get("damage_level", 0)))))
 
 
 def winter_mandarin_mult(player: dict) -> float:
     values = winter_data.get("multipliers", {}).get("mandarin", [1, 2, 4])
-    level = max(0, min(2, int(player.get("mandarin_level", 0))))
-    try: return max(0.01, float(values[level]))
+    level = max(0, min(_wmax("mandarin"), int(player.get("mandarin_level", 0))))
+    try: return max(0.01, float(values[min(level, len(values) - 1)]))
     except Exception: return float(2 ** level)
 
 
@@ -1840,11 +2176,11 @@ def winter_upgrade_command(message):
     if not winter_enabled_for("upgrades_enabled", uid):
         bot.reply_to(message, get_text("winter_upgrades_disabled")); return
     markup = InlineKeyboardMarkup()
-    if winter_enabled_for("mandarins_enabled", uid) and int(player.get("damage_level", 0)) < 9:
+    if winter_enabled_for("mandarins_enabled", uid) and int(player.get("damage_level", 0)) < _wmax("damage"):
         idx = int(player["damage_level"])
         cost = winter_data.get("prices", {}).get("damage", _winter_defaults()["prices"]["damage"])[idx]
         markup.add(InlineKeyboardButton(text=get_button("winter_damage_upgrade", price=f"{cost:,}".replace(",", " ")), callback_data=f"winter_up_damage:{uid}"))
-    if winter_enabled_for("snowballs_enabled", uid) and int(player.get("mandarin_level", 0)) < 2:
+    if winter_enabled_for("snowballs_enabled", uid) and int(player.get("mandarin_level", 0)) < _wmax("mandarin"):
         idx = int(player["mandarin_level"])
         cost = winter_data.get("prices", {}).get("mandarin", [25000,100000])[idx]
         markup.add(InlineKeyboardButton(text=get_button("winter_mandarin_upgrade", multiplier=winter_mandarin_mult({"mandarin_level": idx + 1}), price=f"{cost:,}".replace(",", " ")), callback_data=f"winter_up_mandarin:{uid}"))
@@ -1866,10 +2202,10 @@ def winter_upgrade_callback(call):
     if action == "winter_up_refresh":
         bot.answer_callback_query(call.id)
         markup = InlineKeyboardMarkup()
-        if winter_enabled_for("mandarins_enabled", uid) and int(player.get("damage_level", 0)) < 9:
+        if winter_enabled_for("mandarins_enabled", uid) and int(player.get("damage_level", 0)) < _wmax("damage"):
             idx = int(player.get("damage_level", 0)); cost = winter_data.get("prices", {}).get("damage", _winter_defaults()["prices"]["damage"])[idx]
             markup.add(InlineKeyboardButton(text=get_button("winter_damage_upgrade", price=f"{cost:,}".replace(",", " ")), callback_data=f"winter_up_damage:{uid}"))
-        if winter_enabled_for("snowballs_enabled", uid) and int(player.get("mandarin_level", 0)) < 2:
+        if winter_enabled_for("snowballs_enabled", uid) and int(player.get("mandarin_level", 0)) < _wmax("mandarin"):
             idx = int(player.get("mandarin_level", 0)); cost = winter_data.get("prices", {}).get("mandarin", _winter_defaults()["prices"]["mandarin"])[idx]
             markup.add(InlineKeyboardButton(text=get_button("winter_mandarin_upgrade", multiplier=winter_mandarin_mult({"mandarin_level": idx + 1}), price=f"{cost:,}".replace(",", " ")), callback_data=f"winter_up_mandarin:{uid}"))
         markup.add(InlineKeyboardButton(text=get_button("winter_refresh"), callback_data=f"winter_up_refresh:{uid}"))
@@ -1880,11 +2216,11 @@ def winter_upgrade_callback(call):
         bot.answer_callback_query(call.id, get_text("winter_upgrades_disabled"), show_alert=True); return
     if action == "winter_up_damage":
         level = int(player.get("damage_level", 0)); costs = winter_data.get("prices", {}).get("damage", _winter_defaults()["prices"]["damage"])
-        if level >= 9: bot.answer_callback_query(call.id, get_text("winter_upgrade_max"), show_alert=True); return
+        if level >= _wmax("damage"): bot.answer_callback_query(call.id, get_text("winter_upgrade_max"), show_alert=True); return
         cost = int(costs[level]); currency = "mandarins"
     else:
         level = int(player.get("mandarin_level", 0)); costs = winter_data.get("prices", {}).get("mandarin", [25000,100000])
-        if level >= 2: bot.answer_callback_query(call.id, get_text("winter_upgrade_max"), show_alert=True); return
+        if level >= _wmax("mandarin"): bot.answer_callback_query(call.id, get_text("winter_upgrade_max"), show_alert=True); return
         cost = int(costs[level]); currency = "snowballs"
     required_currency = "mandarins_enabled" if currency == "mandarins" else "snowballs_enabled"
     if not winter_enabled_for(required_currency, uid):
@@ -1905,11 +2241,11 @@ def winter_tree_command(message):
     if not winter_enabled_for("tree_enabled", uid):
         bot.reply_to(message, get_text("winter_tree_disabled")); return
     lvl = int(player.get("tree_level", 1)); markup = InlineKeyboardMarkup()
-    if lvl < 5:
+    if lvl < _wmax("tree"):
         costs = winter_data.get("prices", {}).get("tree", [5000,15000,40000,100000])
         markup.add(InlineKeyboardButton(text=get_button("winter_tree_upgrade", level=lvl+1, price=f"{costs[lvl-1]:,}".replace(",", " ")), callback_data=f"winter_tree_upgrade:{uid}"))
     caption = get_text("winter_tree_caption").format(level=lvl, multiplier=winter_tree_mult(player, force=is_admin(uid)))
-    photo = winter_data.get("tree_images", {}).get(str(lvl))
+    photo = winter_data.get("tree_images", {}).get(str(min(lvl, 5)))
     if photo:
         bot.send_photo(message.chat.id, photo, caption=caption, parse_mode="HTML", reply_markup=markup, reply_to_message_id=message.message_id)
     else:
@@ -1924,7 +2260,7 @@ def winter_tree_upgrade(call):
     if call.from_user.id != owner_id:
         bot.answer_callback_query(call.id, get_text("wrong_user"), show_alert=True); return
     player = winter_player(owner_id); lvl = int(player.get("tree_level", 1))
-    if not winter_enabled_for("tree_enabled", owner_id) or lvl >= 5:
+    if not winter_enabled_for("tree_enabled", owner_id) or lvl >= _wmax("tree"):
         bot.answer_callback_query(call.id, get_text("winter_tree_upgrade_unavailable"), show_alert=True); return
     costs = winter_data.get("prices", {}).get("tree", [5000,15000,40000,100000]); cost = int(costs[lvl-1])
     if not winter_enabled_for("mandarins_enabled", owner_id) or int(player.get("mandarins", 0)) < cost:
@@ -2349,7 +2685,7 @@ def help_command(message):
     user_id = message.from_user.id if message.from_user else 0
     if user_id:
         log_activity(user_id)
-    text = get_text("help") + "\n\n🎰 /games — деп-игры\n⚠️ /report — пожаловаться на игрока"
+    text = get_text("help")
     markup = InlineKeyboardMarkup(row_width=2)
     markup.add(
         InlineKeyboardButton(
@@ -3744,71 +4080,23 @@ def got_payment(message):
 # ============ АПГРЕЙД (ПРОКАЧКА) ============
 
 def _show_upgrade_menu_text(user_id: int) -> str:
-    coins = user_coins.get(user_id, 0)
-
-    cd_lvl = get_upgrade_level(user_id, "cooldown")
-    co_lvl = get_upgrade_level(user_id, "coins")
-    ex_lvl = get_upgrade_level(user_id, "exp")
-
-    cd_max = get_upgrade_max_level("cooldown")
-    co_max = get_upgrade_max_level("coins")
-    ex_max = get_upgrade_max_level("exp")
-
-    cd_cost = get_upgrade_cost("cooldown", cd_lvl) if cd_lvl < cd_max else "ПРОЙДЕНО"
-    co_cost = get_upgrade_cost("coins", co_lvl) if co_lvl < co_max else "ПРОЙДЕНО"
-    ex_cost = get_upgrade_cost("exp", ex_lvl) if ex_lvl < ex_max else "ПРОЙДЕНО"
-
-    cd_bonus = int(get_upgrade_bonus(user_id, "cooldown") * 100)
-    co_bonus = int(get_upgrade_bonus(user_id, "coins") * 100)
-    ex_bonus = int(get_upgrade_bonus(user_id, "exp") * 100)
-
-    def fmt(cost):
-        return cost if isinstance(cost, str) else f"{cost:,}"
-
-    return (
-        f"⚡ <b>ПРОКАЧКА</b>\n"
-        f"{THICK_LINE}\n"
-        f"💸 Ваши монеты: <b>{coins:,}</b>\n\n"
-        f"🔹 <b>Кулдаун карт</b> — ур. {cd_lvl}/{cd_max}\n"
-        f"   Бонус: <b>−{cd_bonus}%</b>\n"
-        f"   Следующий: <b>{fmt(cd_cost)}</b>\n\n"
-        f"🔹 <b>Монетки</b> — ур. {co_lvl}/{co_max}\n"
-        f"   Бонус: <b>+{co_bonus}%</b>\n"
-        f"   Следующий: <b>{fmt(co_cost)}</b>\n\n"
-        f"🔹 <b>Опыт</b> — ур. {ex_lvl}/{ex_max}\n"
-        f"   Бонус: <b>+{ex_bonus}%</b>\n"
-        f"   Следующий: <b>{fmt(ex_cost)}</b>\n"
-        f"{THICK_LINE}\n"
-        f"Выберите, что прокачать:"
-    )
+    rows = []
+    for key, br in upgrade_branches().items():
+        lvl, top = get_upgrade_level(user_id, key), get_upgrade_max_level(key)
+        sign = "−" if br["effect"] == "cooldown" else "+"
+        cost = f"{get_upgrade_cost(key, lvl):,}" if lvl < top else "ПРОЙДЕНО"
+        rows.append(f"🔹 <b>{escape_html(br['title'])}</b>: ур. {lvl}/{top}\n   Бонус: <b>{sign}{branch_bonus(user_id, key):g}%</b>\n   Следующий: <b>{cost}</b>")
+    return (f"⚡ <b>ПРОКАЧКА</b>\n{THICK_LINE}\n💸 Ваши монеты: <b>{user_coins.get(user_id, 0):,}</b>\n\n"
+            + "\n\n".join(rows) + f"\n{THICK_LINE}\nВыберите, что прокачать:")
 
 
 def _upgrade_menu_kb(user_id: int) -> InlineKeyboardMarkup:
-    cd_lvl = get_upgrade_level(user_id, "cooldown")
-    co_lvl = get_upgrade_level(user_id, "coins")
-    ex_lvl = get_upgrade_level(user_id, "exp")
-
-    cd_max = get_upgrade_max_level("cooldown")
-    co_max = get_upgrade_max_level("coins")
-    ex_max = get_upgrade_max_level("exp")
-
     markup = InlineKeyboardMarkup()
-    markup.add(InlineKeyboardButton(
-        text=get_button("upgrade_cooldown", lvl=cd_lvl, max=cd_max),
-        callback_data=f"upg_cooldown:{user_id}",
-    ))
-    markup.add(InlineKeyboardButton(
-        text=get_button("upgrade_coins", lvl=co_lvl, max=co_max),
-        callback_data=f"upg_coins:{user_id}",
-    ))
-    markup.add(InlineKeyboardButton(
-        text=get_button("upgrade_exp", lvl=ex_lvl, max=ex_max),
-        callback_data=f"upg_exp:{user_id}",
-    ))
-    markup.add(InlineKeyboardButton(
-        text=get_button("upgrade_close"),
-        callback_data=f"upg_close:{user_id}",
-    ))
+    for key, br in upgrade_branches().items():
+        lvl, top = get_upgrade_level(user_id, key), get_upgrade_max_level(key)
+        label = get_button(f"upgrade_{key}", lvl=lvl, max=top) if key in UPGRADE_BASE else f"{br['title']} · {lvl}/{top}"
+        markup.add(InlineKeyboardButton(text=label, callback_data=f"upg_{key}:{user_id}"))
+    markup.add(InlineKeyboardButton(text=get_button("upgrade_close"), callback_data=f"upg_close:{user_id}"))
     return markup
 
 
@@ -3851,7 +4139,7 @@ def upgrade_callback(call):
 
     user_id = call.from_user.id
 
-    if action not in ("cooldown", "coins", "exp"):
+    if action not in upgrade_branches():
         bot.answer_callback_query(call.id, "❌ Неизвестная ветка", show_alert=True)
         return
 
@@ -3880,14 +4168,13 @@ def upgrade_callback(call):
     save_coins()
     save_upgrades()
 
-    names = {"cooldown": "⏱ Кулдаун", "coins": "💸 Монетки", "exp": "💎 Опыт"}
-    bonus = get_upgrade_bonus(user_id, action)
-    sign = "−" if action == "cooldown" else "+"
+    branch = upgrade_branches()[action]
+    sign = "−" if branch["effect"] == "cooldown" else "+"
 
     log_action(user_id, "Прокачал", f"{action} → ур.{lvl + 1} (−{cost})")
 
     bot.answer_callback_query(call.id, 
-        f"✅ {names[action]} → ур. {lvl + 1} ({sign}{int(bonus * 100)}%)",
+        f"✅ {branch['title']} → ур. {lvl + 1} ({sign}{branch_bonus(user_id, action):g}%)",
         show_alert=True)
 
     text = _show_upgrade_menu_text(user_id)
@@ -9546,7 +9833,8 @@ def adm_settings_menu(call):
     markup.add(InlineKeyboardButton(text="⏱ Кулдаун", callback_data="adm_set_cooldown"))
     markup.add(InlineKeyboardButton(text="🎨 Редкости", callback_data="adm_set_rarities"))
     markup.add(InlineKeyboardButton(text="💰 Цены продажи", callback_data="adm_set_sell_prices"))
-    markup.add(InlineKeyboardButton(text="⚡ Цены апгрейда", callback_data="adm_set_upgrade_costs"))
+    markup.add(InlineKeyboardButton(text="⚡ Апгрейдеры", callback_data="upa:menu:-"))
+    markup.add(InlineKeyboardButton(text="🔤 Замена любого текста и кнопки", callback_data="rep:menu:-"))
     markup.add(InlineKeyboardButton(text="📝 Тексты сообщений", callback_data="adm_set_texts"))
     markup.add(InlineKeyboardButton(text="🔘 Тексты кнопок", callback_data="adm_set_buttons"))
     markup.add(InlineKeyboardButton(text="📥 Экспорт/Импорт текстов", callback_data="adm_texts_export"))
@@ -12191,6 +12479,10 @@ def _coin_frames(result: str):
 
 def _make_animation(frames):
     """(гифка, финальный кадр) в памяти."""
+    try:
+        frames = _decorate(frames)
+    except Exception:
+        logging.exception("[GIF] оформление не удалось")
     gif = io.BytesIO()
     durations = [90] * (len(frames) - 1) + [4000]
     frames[0].save(gif, format="GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0)
@@ -12979,6 +13271,7 @@ def main():
     # на последовательных HTTP-запросах к каждому JSON-файлу.
     print("[START] Загрузка данных...")
     _prefetch_github_data()
+    github_retry_broken()
     load_data()
     # необязательные шаги: их ошибка не должна ронять весь бот
     for step in (ensure_winter_season_event, _load_auctions, _load_game_sessions):
@@ -12995,6 +13288,11 @@ def main():
         print(f"[START] Не удалось получить username: {e}")
         bot_username = "unknown_bot"
 
+    _gh_state["loading"] = False
+    if __import__("hashlib").md5(settings.get("texts", {}).get("help", "").encode()).hexdigest() == "7e49c95ff24c456cfb1a6bf7d98afbde":
+        settings["texts"]["help"] = _default_texts()["help"]
+        save_settings()
+    threading.Thread(target=github_flush_loop, name="github-flush", daemon=True).start()
     # Запускаем фоновые задачи в отдельных потоках
     print("[START] Запуск фоновых задач...")
     threading.Thread(target=vip_expiry_loop, daemon=True).start()
@@ -13072,5 +13370,6 @@ if __name__ == "__main__":
             save_reports()
             if _games_dirty.is_set():
                 flush_games()
+            flush_github()
         except Exception:
             pass

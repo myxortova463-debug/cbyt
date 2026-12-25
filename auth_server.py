@@ -258,7 +258,7 @@ def _github_write_json(path: str, value: dict, message: str) -> None:
     _, sha = _github_file(path)
     url = f"https://api.github.com/repos/{GITHUB_REPO}/contents/{path}"
     headers = {"Accept": "application/vnd.github+json", "Authorization": f"Bearer {GITHUB_TOKEN}", "X-GitHub-Api-Version": "2022-11-28"}
-    body = {"message": message, "content": base64.b64encode(json.dumps(value, ensure_ascii=False, indent=2).encode()).decode(), "branch": GITHUB_BRANCH}
+    body = {"message": message + " [skip render]", "content": base64.b64encode(json.dumps(value, ensure_ascii=False, indent=2).encode()).decode(), "branch": GITHUB_BRANCH}
     if sha:
         body["sha"] = sha
     response = requests.put(url, headers=headers, json=body, timeout=20)
