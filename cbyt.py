@@ -8,9 +8,10 @@ CardBot — переписан на pyTelegramBotAPI (telebot).
 """
 
 import telebot
+from telebot.handler_backends import BaseMiddleware, CancelUpdate
 from telebot.types import (
     InlineKeyboardMarkup, InlineKeyboardButton, 
-    InputMediaPhoto, InputMediaVideo, InputMediaAnimation, LabeledPrice
+    InputMediaPhoto, InputMediaVideo, InputMediaAnimation, LabeledPrice, BotCommand
 )
 import requests
 import base64
@@ -20,6 +21,7 @@ import logging
 import os
 import random
 import re
+import signal
 import sys
 import time
 import threading
@@ -50,11 +52,7 @@ if not TOKEN:
 MSK = timezone(timedelta(hours=3))
 CREATOR_ID = 5956091492
 
-from telebot import apihelper
-
-apihelper.ENABLE_MIDDLEWARE = True
-
-bot = telebot.TeleBot(TOKEN, parse_mode="HTML")
+bot = telebot.TeleBot(TOKEN, parse_mode="HTML", use_class_middlewares=True)
 bot_username = ""
 
 # GitHub-хранилище (из переменных окружения Render)
@@ -94,6 +92,7 @@ BLOCK_HISTORY_FILE   = "block_history.json"
 CUSTOM_EVENTS_FILE   = "custom_events.json"
 DAILY_REWARDS_FILE   = "daily_rewards.json"
 WINTER_FILE          = "winter_event.json"
+GAME_SESSIONS_FILE   = "game_sessions.json"
 
 LOGO_FILE = "logo.png"
 QR_LOGO_PERCENT = 20
@@ -159,6 +158,21 @@ DEFAULT_FEATURES = {
     "movement": True, "whitelist": True, "tech_mode": True, "events": True, "reports": True,
     "sell_cards": True, "fines": True,
     "auction": True, "daily_reward": True,
+    "game_casino": True, "game_dice": True, "game_mines": True,
+    "game_dealer": True, "game_coin": True,
+}
+
+# ============ ДЕФОЛТЫ ДЕП-ИГР ============
+_BETS = {"min_bet": 10, "max_bet": 10000}
+DEFAULT_GAMES = {
+    "casino": {**_BETS, "jackpot_chance": 3, "triple_chance": 10, "pair_chance": 22,
+               "jackpot_mult": 10, "triple_mult": 3, "pair_mult": 1.5},
+    "dice":   {**_BETS, "edge_chance": 16.7, "mid_chance": 15, "near_chance": 16.7,
+               "jackpot_mult": 5, "near_mult": 0.5},
+    "mines":  {**_BETS, "rtp": 95, "dud_chance": 0, "max_mult": 50},
+    "dealer": {**_BETS, "min_score": 17, "dealer_stand": 17, "player_luck": 0, "dealer_luck": 0,
+               "win_mult": 2, "blackjack_mult": 2.5},
+    "coin":   {**_BETS, "win_chance": 48, "win_mult": 2},
 }
 
 # ============ ДЕФОЛТНЫЕ ЦЕНЫ АПГРЕЙДА ============
@@ -413,6 +427,7 @@ def _default_settings() -> dict:
         "vip_exp_mult": 2.0,
         "vip_coins_mult": 2.0,
         "trade_daily_limit": 0,
+        "games": json.loads(json.dumps(DEFAULT_GAMES)),
         "rarities": json.loads(json.dumps(DEFAULT_RARITIES)),
         "sell_prices": {
             "Обычная": 5, "Редкая": 15, "Эпическая": 40,
@@ -561,73 +576,65 @@ def check_state(state: str):
 
 # ============ MIDDLEWARE ДОСТУПА ============
 # Блокировки, тех. режим, белый список — единая точка проверки.
+# Только class-based middleware умеет по-настоящему отменить обработку (CancelUpdate).
 
-from telebot import SkipHandler
-
-@bot.middleware_handler(update_types=['message'])
-def _access_middleware_msg(bot_instance, message):
-    if not message.from_user:
-        return
-    uid = message.from_user.id
+def _access_denial(uid: int) -> tuple[str, str] | None:
+    """None — пускаем. Иначе (текст для сообщения, текст для кнопки)."""
     if is_admin(uid):
-        return  # создатель и админы проходят всегда
-
+        return None
     if is_blocked(uid):
         data = blocked_users.get(uid, {})
         reason = data.get("reason") or "без причины"
-        until = data.get("until")
         until_text = ""
-        if until:
+        if data.get("until"):
             try:
-                until_text = f"\n⏰ До: <b>{parse_dt(until).strftime('%d.%m.%Y %H:%M')} МСК</b>"
+                until_text = f"\n⏰ До: <b>{parse_dt(data['until']).strftime('%d.%m.%Y %H:%M')} МСК</b>"
             except Exception:
                 pass
-        try:
-            bot_instance.reply_to(
-                message,
-                f"🚫 <b>Вы заблокированы!</b>\n{THICK_LINE}\n"
-                f"📋 Причина: {escape_html(reason)}{until_text}"
-            )
-        except Exception:
-            pass
-        return SkipHandler()
-
+        return (f"🚫 <b>Вы заблокированы!</b>\n{THICK_LINE}\n📋 Причина: {escape_html(reason)}{until_text}",
+                "🚫 Вы заблокированы")
     if tech_mode.get("enabled") and uid not in whitelist_ids:
-        # В техрежиме отвечаем только на slash-команды. Остальные сообщения
-        # молча блокируем, чтобы бот не отправлял лишние уведомления.
-        command_text = (getattr(message, "text", None) or "").lstrip()
-        is_command = bool(re.match(r"^/[A-Za-z0-9_]+(?:@[A-Za-z0-9_]+)?(?:\s|$)", command_text))
-        if is_command:
-            try:
-                bot_instance.reply_to(message, tech_mode.get("message", "🔧 Тех. работы."))
-            except Exception:
-                pass
-        return SkipHandler()
-
+        return tech_mode.get("message", "🔧 Тех. работы."), "🔧 Тех. работы"
     if whitelist_enabled and uid not in whitelist_ids:
+        return "🔒 <b>Бот работает только для участников белого списка.</b>", "🔒 Нет доступа"
+    return None
+
+
+class AccessMiddleware(BaseMiddleware):
+    def __init__(self):
+        super().__init__()
+        self.update_types = ['message', 'callback_query']
+
+    def pre_process(self, update, data):
+        if not update.from_user:
+            return
+        is_callback = hasattr(update, "data")
+        # оплату и служебные события не отменяем никогда
+        if not is_callback and update.content_type in ("successful_payment", "new_chat_members"):
+            return
+        denial = _access_denial(update.from_user.id)
+        if not denial:
+            return
         try:
-            bot_instance.reply_to(message, "🔒 <b>Бот работает только для участников белого списка.</b>")
+            if is_callback:
+                bot.answer_callback_query(update.id, denial[1], show_alert=True)
+            else:
+                _track_chat_inner(update)  # статистика чатов считается всегда
+                # в группах отвечаем только на команды, чтобы не спамить
+                if (update.text or "").startswith("/") or update.chat.type == "private":
+                    bot.reply_to(update, denial[0])
         except Exception:
-            pass
-        return SkipHandler()
+            logging.exception("[ACCESS] Не удалось отправить отказ")
+        return CancelUpdate()
+
+    def post_process(self, update, data, exception):
+        if exception:
+            logging.error("[HANDLER] Ошибка в обработчике", exc_info=exception)
 
 
-@bot.middleware_handler(update_types=['callback_query'])
-def _access_middleware_cb(bot_instance, call):
-    uid = call.from_user.id
-    if is_admin(uid):
-        return
-    if is_blocked(uid):
-        bot_instance.answer_callback_query(call.id, "🚫 Вы заблокированы", show_alert=True)
-        return SkipHandler()
-    if tech_mode.get("enabled") and uid not in whitelist_ids:
-        bot_instance.answer_callback_query(call.id, "🔧 Тех. работы", show_alert=True)
-        return SkipHandler()
-    if whitelist_enabled and uid not in whitelist_ids:
-        bot_instance.answer_callback_query(call.id, "🔒 Нет доступа", show_alert=True)
-        return SkipHandler()
-        
-        
+bot.setup_middleware(AccessMiddleware())
+
+
 # ============ ГЕТТЕРЫ НАСТРОЕК ============
 
 def get_cooldown() -> int:
@@ -756,7 +763,7 @@ def github_save_file(filename: str, obj) -> bool:
         encoded = base64.b64encode(content.encode("utf-8")).decode("utf-8")
 
         payload = {
-            "message": f"update {filename}",
+            "message": f"update {filename} [skip render]",
             "content": encoded,
             "branch": GITHUB_BRANCH,
         }
@@ -830,7 +837,7 @@ def _prefetch_github_data() -> None:
         VIP_FILE, VIP_PROMOS_FILE, BONUS_FILE, PROMO_FILE, YOUTUBER_USERS_FILE,
         UPGRADES_FILE, UPGRADE_COSTS_FILE, CHAT_ACTIVITY_FILE, HISTORY_FILE,
         WHITELIST_FILE, TECH_MODE_FILE, FEATURES_FILE, BLOCKED_FILE,
-        REPORTS_FILE, BLOCK_HISTORY_FILE, DAILY_REWARDS_FILE, WINTER_FILE,
+        REPORTS_FILE, BLOCK_HISTORY_FILE, DAILY_REWARDS_FILE, WINTER_FILE, GAME_SESSIONS_FILE,
     ]
     started = time.time()
     print(f"[LOAD] Параллельно загружаю {len(filenames)} файлов из GitHub...")
@@ -2342,7 +2349,7 @@ def help_command(message):
     user_id = message.from_user.id if message.from_user else 0
     if user_id:
         log_activity(user_id)
-    text = get_text("help")
+    text = get_text("help") + "\n\n🎰 /games — деп-игры\n⚠️ /report — пожаловаться на игрока"
     markup = InlineKeyboardMarkup(row_width=2)
     markup.add(
         InlineKeyboardButton(
@@ -3945,8 +3952,11 @@ def _find_user_by_username(username: str):
             return ch.id
         except Exception:
             pass
-    # Fallback — перебор
+    # Fallback — кэш имён, затем перебор
     uname = uname_clean.lower()
+    for key, record in list(player_names.items()):
+        if str(record.get("username") or "").lower() == uname:
+            return int(key)
     all_uids = set(user_coins.keys()) | set(user_exp.keys()) | set(user_cards.keys())
     for uid in all_uids:
         try:
@@ -4409,6 +4419,7 @@ def show_admin_menu(message_or_call):
     markup.add(InlineKeyboardButton(text="🎁 Промокоды", callback_data="adm_promo_menu"))
     markup.add(InlineKeyboardButton(text="🎉 Движуха", callback_data="adm_movement"))
     markup.add(InlineKeyboardButton(text="🎊 Ивенты", callback_data="adm_events_menu"))
+    markup.add(InlineKeyboardButton(text="🎰 Деп-игры", callback_data="gadm:menu"))
     markup.add(InlineKeyboardButton(text=f"🚫 Модерация{reports_badge}", callback_data="adm_moder_menu"))
     markup.add(InlineKeyboardButton(text="⚙️ Механики", callback_data="adm_features"))
     markup.add(InlineKeyboardButton(text="📋 Белый список", callback_data="adm_wl_menu"))
@@ -4519,31 +4530,6 @@ def unban_cmd(message):
 
 
 # ============ АДМИН-МЕНЮ МОДЕРАЦИИ ============
-
-@bot.callback_query_handler(func=lambda call: call.data == "adm_moder_menu")
-def adm_moder_menu(call):
-    if not is_admin(call.from_user.id):
-        bot.answer_callback_query(call.id)
-        return
-    bot.answer_callback_query(call.id)
-
-    open_reports = len([r for r in reports if r.get("status") == "open"])
-    text = (
-        f"🚫 <b>МОДЕРАЦИЯ</b>\n{THICK_LINE}\n"
-        f"🚫 Забанено: <b>{len(blocked_users)}</b>\n"
-        f"📨 Жалоб: <b>{open_reports}</b>\n"
-        f"{THICK_LINE}\n"
-        f"<i>Команды:</i>\n"
-        f"<code>/ban &lt;id&gt; причина</code>\n"
-        f"<code>/unban &lt;id&gt;</code>"
-    )
-    markup = InlineKeyboardMarkup()
-    markup.add(InlineKeyboardButton(text="🚫 Забанить", callback_data="adm_ban_prompt"))
-    markup.add(InlineKeyboardButton(text="✅ Разбанить", callback_data="adm_unban_prompt"))
-    markup.add(InlineKeyboardButton(text="📋 Список банов", callback_data="adm_ban_list:0"))
-    markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_back"))
-    safe_edit_text(call.message.chat.id, call.message.message_id, text, markup)
-
 
 @bot.callback_query_handler(func=lambda call: call.data == "adm_ban_prompt")
 def adm_ban_prompt(call):
@@ -8265,6 +8251,7 @@ def adm_stats_chats(call):
             total_users_in_chats.add(uid)
 
     top_chats = chats[:10]
+    medals_list = ["🥇", "🥈", "🥉"]
     lines = []
     for i, (cid, data) in enumerate(top_chats, 1):
         title = data.get("title", f"Чат {cid}")
@@ -9045,118 +9032,138 @@ def mod_history(call):
     bot.send_message(call.message.chat.id, text, reply_markup=markup)
 
 # ============ ЖАЛОБА ОТ ИГРОКА (/report) ============
+_last_report_at: dict = {}
+REPORT_COOLDOWN = 60
+
+
+def _report_target_problem(from_id: int, target_id: int) -> str | None:
+    if target_id == from_id:
+        return "❌ Нельзя пожаловаться на себя."
+    try:
+        if bot.get_me().id == target_id:
+            return "❌ На бота жаловаться нельзя."
+    except Exception:
+        pass
+    return None
+
+
+def _submit_report(message, target_id: int, reason: str) -> None:
+    global _report_counter
+    uid = message.from_user.id
+    left = REPORT_COOLDOWN - (time.time() - _last_report_at.get(uid, 0))
+    if left > 0 and not is_admin(uid):
+        bot.reply_to(message, f"⏳ Следующую жалобу можно отправить через {int(left) + 1} сек.")
+        return
+    _last_report_at[uid] = time.time()
+    reason = reason.strip()[:200]
+    _report_counter += 1
+    reports.append({
+        "id": _report_counter, "from": uid, "target": target_id, "reason": reason,
+        "time": now_msk().isoformat(), "status": "open", "action": None,
+    })
+    save_reports()
+    log_action(uid, "Отправил жалобу", f"#{_report_counter} → {target_id}")
+    bot.reply_to(message, f"✅ <b>Жалоба #{_report_counter} отправлена</b>\n{THICK_LINE}\nАдмины её рассмотрят.")
+
+    markup = InlineKeyboardMarkup()
+    markup.add(InlineKeyboardButton(text="🔎 Открыть", callback_data=f"report_view:{_report_counter}"))
+    for admin_id in {CREATOR_ID, *admins}:
+        try:
+            bot.send_message(admin_id,
+                f"⚠️ <b>Новая жалоба #{_report_counter}</b>\n"
+                f"От: <code>{uid}</code>\nНа: <code>{target_id}</code>\n"
+                f"Причина: {escape_html(reason)}", reply_markup=markup)
+        except Exception:
+            pass
+
 
 @bot.message_handler(commands=['report'])
 def report_command(message):
-    if not is_feature_enabled("reports", message.from_user.id):
-        return
-    if not is_whitelisted(message.from_user.id):
+    uid = message.from_user.id
+    if not is_feature_enabled("reports", uid):
+        bot.reply_to(message, "❌ Жалобы сейчас выключены.")
         return
 
-    set_state(message.from_user.id, S.REPORT_TARGET)
+    parts = message.text.split(maxsplit=1)
+    rest = parts[1].strip() if len(parts) > 1 else ""
+    target_id = None
+    reply = message.reply_to_message
+    # в группах с темами «ответом» считается служебное сообщение темы — пропускаем
+    if reply and reply.from_user and not getattr(reply, "forum_topic_created", None):
+        target_id = reply.from_user.id
+    elif rest.startswith("@"):
+        name, _, rest = rest.partition(" ")
+        target_id = _find_user_by_username(name)
+        if not target_id:
+            bot.reply_to(message, "❌ Не нашёл такого игрока. Ответь командой /report на его сообщение.")
+            return
+
+    if target_id:
+        problem = _report_target_problem(uid, target_id)
+        if problem:
+            bot.reply_to(message, problem)
+            return
+        if len(rest.strip()) >= 5:
+            clear_state(uid)
+            _submit_report(message, target_id, rest)
+            return
+        set_state(uid, S.REPORT_REASON, report_target=target_id)
+        bot.reply_to(message, "⚠️ Опиши нарушение (от 5 до 200 символов).\n<i>Отмена: /cancel</i>")
+        return
+
+    set_state(uid, S.REPORT_TARGET)
     bot.reply_to(message,
-        f"⚠️ <b>ПОЖАЛОВАТЬСЯ</b>\n"
-        f"{THICK_LINE}\n"
-        f"Ответьте на сообщение нарушителя или отправьте его <b>@username</b>:\n\n"
-        f"<i>Отмена: /cancel</i>")
+        f"⚠️ <b>ПОЖАЛОВАТЬСЯ</b>\n{THICK_LINE}\n"
+        f"Отправь <b>@username</b> нарушителя.\n\n"
+        f"Быстрее так: ответь на его сообщение <code>/report причина</code>\n"
+        f"или напиши <code>/report @username причина</code>\n\n<i>Отмена: /cancel</i>")
 
 
 @bot.message_handler(func=check_state(S.REPORT_TARGET))
 def report_target_input(message):
-    if not is_whitelisted(message.from_user.id):
-        clear_state(message.from_user.id)
-        return
-    if message.text and message.text.strip().lower() == "/cancel":
-        clear_state(message.from_user.id)
+    uid = message.from_user.id
+    text = (message.text or "").strip()
+    if text.lower() == "/cancel":
+        clear_state(uid)
         bot.reply_to(message, "❌ Отменено.")
         return
-
     target_id = None
-    if message.reply_to_message and message.reply_to_message.from_user:
+    if text.startswith("@"):
+        target_id = _find_user_by_username(text.split()[0])
+    elif message.reply_to_message and message.reply_to_message.from_user \
+            and not message.reply_to_message.from_user.is_bot:
         target_id = message.reply_to_message.from_user.id
-    elif message.text and message.text.strip().startswith("@"):
-        target_id = _find_user_by_username(message.text.strip())
-
     if not target_id:
-        bot.reply_to(message, "❌ Не удалось определить игрока. Попробуйте снова (или /cancel):")
+        bot.reply_to(message, "❌ Не удалось определить игрока. Попробуй снова (или /cancel):")
         return
-
-    if target_id == message.from_user.id:
-        bot.reply_to(message, "❌ Нельзя пожаловаться на себя.")
-        clear_state(message.from_user.id)
+    problem = _report_target_problem(uid, target_id)
+    if problem:
+        clear_state(uid)
+        bot.reply_to(message, problem)
         return
-
-    try:
-        me = bot.get_me()
-        if me.id == target_id:
-            bot.reply_to(message, "❌ На бота жаловаться нельзя.")
-            clear_state(message.from_user.id)
-            return
-    except Exception:
-        pass
-
-    update_state_data(message.from_user.id, report_target=target_id)
-    set_state(message.from_user.id, S.REPORT_REASON, report_target=target_id)
-    bot.reply_to(message,
-        f"⚠️ <b>Причина жалобы</b>\n{THICK_LINE}\n"
-        f"Опишите нарушение (до 200 символов):\n\n<i>/cancel</i>")
+    set_state(uid, S.REPORT_REASON, report_target=target_id)
+    bot.reply_to(message, f"⚠️ <b>Причина жалобы</b>\n{THICK_LINE}\nОпиши нарушение (до 200 символов):\n\n<i>/cancel</i>")
 
 
 @bot.message_handler(func=check_state(S.REPORT_REASON))
 def report_reason_input(message):
-    global _report_counter
-    if not is_whitelisted(message.from_user.id):
-        clear_state(message.from_user.id)
-        return
-    if message.text and message.text.strip().lower() == "/cancel":
-        clear_state(message.from_user.id)
+    uid = message.from_user.id
+    text = (message.text or "").strip()
+    if text.lower() == "/cancel":
+        clear_state(uid)
         bot.reply_to(message, "❌ Отменено.")
         return
-
-    if not message.text or len(message.text.strip()) < 5:
-        bot.reply_to(message, "❌ Опишите причину подробнее (минимум 5 символов).")
+    if len(text) < 5:
+        bot.reply_to(message, "❌ Опиши причину подробнее (минимум 5 символов).")
         return
-
-    data = get_state_data(message.from_user.id)
-    target_id = data.get("report_target")
-    clear_state(message.from_user.id)
-
+    target_id = get_state_data(uid).get("report_target")
+    clear_state(uid)
     if not target_id:
         bot.reply_to(message, "❌ Сессия истекла.")
         return
+    _submit_report(message, target_id, text)
 
-    reason = message.text.strip()[:200]
-    _report_counter += 1
 
-    reports.append({
-        "id": _report_counter,
-        "from": message.from_user.id,
-        "target": target_id,
-        "reason": reason,
-        "time": now_msk().isoformat(),
-        "status": "open",
-        "action": None,
-    })
-    save_reports()
-    log_action(message.from_user.id, "Отправил жалобу", f"#{_report_counter} → {target_id}")
-
-    bot.reply_to(message,
-        f"✅ <b>Жалоба #{_report_counter} отправлена</b>\n"
-        f"{THICK_LINE}\n"
-        f"Админы её рассмотрят.")
-
-    # Уведомляем всех админов
-    for admin_id in [CREATOR_ID] + list(admins):
-        try:
-            bot.send_message(admin_id,
-                f"⚠️ <b>Новая жалоба #{_report_counter}</b>\n"
-                f"От: <code>{message.from_user.id}</code>\n"
-                f"На: <code>{target_id}</code>\n"
-                f"Причина: {escape_html(reason)}")
-        except Exception:
-            pass
-            
-            
 # ============ БЕЛЫЙ СПИСОК ============
 
 @bot.callback_query_handler(func=lambda call: call.data == "adm_wl_menu")
@@ -9422,6 +9429,11 @@ FEATURE_LABELS = {
     "fines": "💸 Штрафы",
     "auction": "🏛 Аукцион",
     "daily_reward": "❄️ Ежедневная награда",
+    "game_casino": "🎰 Казино (/casino)",
+    "game_dice": "🎲 Кости (/dice)",
+    "game_mines": "⛏ Шахта (/mines)",
+    "game_dealer": "🃏 Дилер (/dealer)",
+    "game_coin": "🪙 Монетка (/coin)",
 }
 
 
@@ -11982,6 +11994,847 @@ def auc_my_cancel(call):
     auc_my_list(call)
 # ============ HEALTH CHECK СЕРВЕР (FLASK) ============
 
+# ============ ДЕП-ИГРЫ (только на игровые монетки) ============
+# Казино, кости, шахта, дилер, монетка. Шансы и выплаты меняются в /admin → Деп-игры.
+# /games всегда показывает игрокам текущие, настоящие значения.
+
+try:
+    from PIL import Image as _GImage, ImageDraw as _GDraw
+except ImportError:
+    _GImage = _GDraw = None
+
+game_lock = threading.RLock()
+game_sessions: dict = {}          # "uid:игра" -> партия шахты/дилера
+_games_dirty = threading.Event()
+_game_busy: dict = {}             # uid -> до какого времени идёт анимация
+_used_choice_msgs: set = set()    # защита от двойного нажатия на выбор
+ANIM_DELAY = 3.0
+
+GAMES = {
+    "casino": {"icon": "🎰", "name": "Казино", "cmd": "/casino 100", "word": "казино 100",
+               "desc": "Крутишь три барабана. 777 — джекпот, три одинаковых — крупный выигрыш, пара — небольшой."},
+    "dice":   {"icon": "🎲", "name": "Кости", "cmd": "/dice 100 6", "word": "кости 100 6",
+               "desc": "Ставишь на число 1–6. Выпало твоё — джекпот, соседнее — немного монет."},
+    "mines":  {"icon": "⛏", "name": "Шахта", "cmd": "/mines 100 7", "word": "шахта 100 7",
+               "desc": "Поле 5×5, бомб от 5 до 10. Открывай клетки и забирай выигрыш до взрыва."},
+    "dealer": {"icon": "🃏", "name": "Дилер", "cmd": "/dealer 100", "word": "дилер 100",
+               "desc": "Карты против дилера. Набери больше порога, но не больше 21, и обыграй дилера."},
+    "coin":   {"icon": "🪙", "name": "Монетка", "cmd": "/coin 100 орел", "word": "монетка 100 орел",
+               "desc": "Орёл или решка."},
+}
+
+# (ключ, подпись, минимум, максимум, целое?)
+_BET_PARAMS = [("min_bet", "Мин. ставка", 1, 10**9, True), ("max_bet", "Макс. ставка", 1, 10**9, True)]
+GAME_PARAMS = {
+    "casino": [("jackpot_chance", "Шанс 777, %", 0, 100, False), ("triple_chance", "Шанс трёх, %", 0, 100, False),
+               ("pair_chance", "Шанс пары, %", 0, 100, False), ("jackpot_mult", "Множитель 777", 0, 1000, False),
+               ("triple_mult", "Множитель трёх", 0, 1000, False), ("pair_mult", "Множитель пары", 0, 1000, False)],
+    "dice":   [("edge_chance", "Точное (1 и 6), %", 0, 100, False), ("mid_chance", "Точное (2–5), %", 0, 100, False),
+               ("near_chance", "Каждый сосед, %", 0, 50, False), ("jackpot_mult", "Множитель джекпота", 0, 1000, False),
+               ("near_mult", "Множитель соседа", 0, 100, False)],
+    "mines":  [("rtp", "Коэффициент выплат, %", 1, 200, False), ("dud_chance", "Шанс осечки бомбы, %", 0, 90, False),
+               ("max_mult", "Макс. множитель", 1, 10000, False)],
+    "dealer": [("min_score", "Порог очков (надо больше)", 11, 20, True), ("dealer_stand", "Дилер берёт до", 12, 20, True),
+               ("player_luck", "Удача игрока, %", 0, 100, False), ("dealer_luck", "Удача дилера, %", 0, 100, False),
+               ("win_mult", "Множитель победы", 1, 100, False), ("blackjack_mult", "Множитель 21 с двух карт", 1, 100, False)],
+    "coin":   [("win_chance", "Шанс выигрыша, %", 0, 100, False), ("win_mult", "Множитель", 0, 100, False)],
+}
+
+
+def gcfg(game: str) -> dict:
+    return {**DEFAULT_GAMES[game], **settings.get("games", {}).get(game, {})}
+
+
+def _num(x) -> str:
+    x = float(x)
+    return str(int(x)) if x == int(x) else f"{x:g}"
+
+
+def _bal(uid: int) -> str:
+    return f"💸 Баланс: <b>{user_coins.get(uid, 0)}</b>"
+
+
+def _player(user) -> str:
+    return escape_html(user.first_name or "Игрок")
+
+
+def _mark_games_dirty() -> None:
+    _games_dirty.set()
+
+
+def _check_bet(uid: int, game: str, bet: int) -> str | None:
+    """Текст ошибки или None, если ставить можно."""
+    g = GAMES[game]
+    if not is_feature_enabled(f"game_{game}", uid):
+        return f"❌ Игра «{g['name']}» сейчас выключена."
+    cfg = gcfg(game)
+    if bet < cfg["min_bet"] or bet > cfg["max_bet"]:
+        return f"❌ Ставка от <b>{_num(cfg['min_bet'])}</b> до <b>{_num(cfg['max_bet'])}</b> монеток."
+    if user_coins.get(uid, 0) < bet:
+        return f"❌ Не хватает монеток. {_bal(uid)}"
+    return None
+
+
+# ---------- Картинки и гифки (рисуются Pillow, файлы не нужны) ----------
+
+SLOT_SYMBOLS = ["seven", "diamond", "bell", "cherry", "lemon", "star"]
+SLOT_EMOJI = {"seven": "7️⃣", "diamond": "💎", "bell": "🔔", "cherry": "🍒", "lemon": "🍋", "star": "⭐"}
+
+
+def _draw_symbol(d, sym: str, cx: int, cy: int) -> None:
+    if sym == "seven":
+        d.polygon([(cx-28, cy-32), (cx+30, cy-32), (cx+30, cy-20), (cx+4, cy+34), (cx-14, cy+34),
+                   (cx+10, cy-16), (cx-28, cy-16)], fill=(220, 30, 45))
+    elif sym == "diamond":
+        d.polygon([(cx, cy+34), (cx-33, cy-8), (cx-17, cy-28), (cx+17, cy-28), (cx+33, cy-8)], fill=(40, 185, 235))
+        d.line([(cx-33, cy-8), (cx+33, cy-8)], fill=(230, 250, 255), width=3)
+    elif sym == "bell":
+        d.pieslice([cx-25, cy-32, cx+25, cy+20], 180, 360, fill=(245, 185, 30))
+        d.polygon([(cx-25, cy-7), (cx+25, cy-7), (cx+33, cy+20), (cx-33, cy+20)], fill=(245, 185, 30))
+        d.ellipse([cx-9, cy+18, cx+9, cy+34], fill=(160, 105, 20))
+    elif sym == "cherry":
+        d.line([(cx-16, cy+8), (cx+8, cy-32), (cx+18, cy+6)], fill=(60, 140, 50), width=5)
+        d.ellipse([cx-32, cy+2, cx-2, cy+32], fill=(200, 20, 50))
+        d.ellipse([cx+3, cy, cx+33, cy+30], fill=(225, 35, 60))
+    elif sym == "lemon":
+        d.ellipse([cx-33, cy-23, cx+33, cy+23], fill=(250, 220, 40))
+        d.ellipse([cx-20, cy-14, cx-4, cy-4], fill=(255, 245, 150))
+    else:  # star
+        pts = [(0, -34), (9, -11), (33, -11), (14, 5), (21, 30), (0, 15), (-21, 30), (-14, 5), (-33, -11), (-9, -11)]
+        d.polygon([(cx+x, cy+y) for x, y in pts], fill=(150, 80, 220))
+
+
+def _slot_frames(result: list):
+    frames = []
+    stops = (10, 14, 18)
+    for f in range(19):
+        img = _GImage.new("RGB", (360, 220), (70, 10, 30))
+        d = _GDraw.Draw(img)
+        for i, stop in enumerate(stops):
+            x = 20 + i * 110
+            reel = _GImage.new("RGB", (100, 140), (250, 246, 235))
+            rd = _GDraw.Draw(reel)
+            if f >= stop:
+                _draw_symbol(rd, result[i], 50, 70)
+            else:
+                offset = (f * 37) % 90
+                for row in range(-1, 3):
+                    sym = SLOT_SYMBOLS[(f + row + i * 2) % len(SLOT_SYMBOLS)]
+                    _draw_symbol(rd, sym, 50, row * 90 + offset)
+            img.paste(reel, (x, 40))
+            d.rectangle([x-3, 37, x+102, 182], outline=(245, 190, 40), width=4)
+        for k in range(12):  # мигающие лампочки
+            color = (255, 230, 90) if (k + f // 2) % 2 else (150, 90, 20)
+            d.ellipse([12+k*30, 10, 26+k*30, 24], fill=color)
+            d.ellipse([12+k*30, 196, 26+k*30, 210], fill=color)
+        frames.append(img)
+    return frames
+
+
+_PIPS = {1: [(1, 1)], 2: [(0, 0), (2, 2)], 3: [(0, 0), (1, 1), (2, 2)], 4: [(0, 0), (2, 0), (0, 2), (2, 2)],
+         5: [(0, 0), (2, 0), (1, 1), (0, 2), (2, 2)], 6: [(0, 0), (2, 0), (0, 1), (2, 1), (0, 2), (2, 2)]}
+
+
+def _die_image(value: int):
+    die = _GImage.new("RGBA", (130, 130), (0, 0, 0, 0))
+    d = _GDraw.Draw(die)
+    d.rounded_rectangle([2, 2, 127, 127], radius=24, fill=(250, 250, 245), outline=(180, 180, 175), width=3)
+    for px, py in _PIPS[value]:
+        x, y = 32 + px * 33, 32 + py * 33
+        d.ellipse([x-12, y-12, x+12, y+12], fill=(30, 30, 40))
+    return die
+
+
+def _dice_frames(result: int):
+    frames = []
+    for f in range(17):
+        img = _GImage.new("RGB", (320, 240), (20, 100, 65))
+        if f < 16:
+            die = _die_image(random.randint(1, 6)).rotate((16 - f) * 47, expand=True)
+            x = 20 + int(f * 4.7)
+            y = 50 - int(abs((f % 6) - 3) * 14) + 20
+        else:
+            die, x, y = _die_image(result), 95, 55
+        img.paste(die, (x, y), die)
+        frames.append(img)
+    return frames
+
+
+def _coin_face(side: str):
+    coin = _GImage.new("RGBA", (160, 160), (0, 0, 0, 0))
+    d = _GDraw.Draw(coin)
+    d.ellipse([2, 2, 157, 157], fill=(235, 180, 40), outline=(160, 110, 15), width=7)
+    d.ellipse([20, 20, 139, 139], outline=(255, 220, 110), width=4)
+    dark = (130, 85, 10)
+    if side == "heads":  # орёл
+        d.polygon([(30, 58), (66, 80), (80, 50), (94, 80), (130, 58), (114, 96), (92, 100), (102, 124),
+                   (80, 112), (58, 124), (68, 100), (46, 96)], fill=dark)
+    else:                # решка: цифра 1
+        d.polygon([(62, 62), (86, 40), (98, 40), (98, 108), (114, 108), (114, 122), (58, 122),
+                   (58, 108), (78, 108), (78, 64), (68, 74)], fill=dark)
+    return coin
+
+
+def _coin_frames(result: str):
+    frames = []
+    for f in range(19):
+        img = _GImage.new("RGB", (320, 240), (30, 35, 70))
+        phase = f % 6
+        width = [160, 115, 45, 8, 45, 115][phase] if f < 18 else 160
+        side = result if f >= 18 else ("heads" if ((f + 3) // 6) % 2 else "tails")
+        coin = _coin_face(side).resize((max(8, width), 160))
+        lift = int(40 * (1 - abs(f - 9) / 9)) if f < 18 else 0
+        img.paste(coin, (160 - coin.width // 2, 40 - lift), coin)
+        frames.append(img)
+    return frames
+
+
+def _make_animation(frames):
+    """(гифка, финальный кадр) в памяти."""
+    gif = io.BytesIO()
+    durations = [90] * (len(frames) - 1) + [4000]
+    frames[0].save(gif, format="GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0)
+    gif.seek(0)
+    gif.name = "game.gif"
+    last = io.BytesIO()
+    frames[-1].save(last, format="PNG")
+    last.seek(0)
+    last.name = "result.png"
+    return gif, last
+
+
+def _send_animated(chat_id: int, wait_text: str, result_text: str, frames_fn, reply_to=None) -> None:
+    """Шлёт гифку, через пару секунд меняет это же сообщение на результат."""
+    try:
+        gif, last = _make_animation(frames_fn())
+        sent = bot.send_animation(chat_id, gif, caption=wait_text, reply_to_message_id=reply_to)
+    except Exception:
+        logging.exception("[GAMES] Не удалось отправить гифку")
+        bot.send_message(chat_id, result_text, reply_to_message_id=reply_to)
+        return
+
+    def reveal():
+        try:
+            bot.edit_message_media(InputMediaPhoto(last, caption=result_text, parse_mode="HTML"),
+                                   chat_id=chat_id, message_id=sent.message_id)
+        except Exception:
+            try:
+                bot.edit_message_caption(result_text, chat_id=chat_id, message_id=sent.message_id)
+            except Exception:
+                logging.exception("[GAMES] Не удалось показать результат")
+
+    timer = threading.Timer(ANIM_DELAY, reveal)
+    timer.daemon = True
+    timer.start()
+
+
+# ---------- Казино, кости, монетка ----------
+
+def _roll_casino():
+    cfg = gcfg("casino")
+    r = random.random() * 100
+    if r < cfg["jackpot_chance"]:
+        return ["seven"] * 3, cfg["jackpot_mult"], "🔥 ДЖЕКПОТ 777"
+    r -= cfg["jackpot_chance"]
+    if r < cfg["triple_chance"]:
+        return [random.choice(SLOT_SYMBOLS[1:])] * 3, cfg["triple_mult"], "🎉 Три в ряд"
+    r -= cfg["triple_chance"]
+    if r < cfg["pair_chance"]:
+        a, b = random.sample(SLOT_SYMBOLS, 2)
+        reels = [a, a, b]
+        random.shuffle(reels)
+        return reels, cfg["pair_mult"], "✨ Пара"
+    return random.sample(SLOT_SYMBOLS, 3), 0, "💨 Мимо"
+
+
+def _roll_dice(choice: int):
+    cfg = gcfg("dice")
+    exact = cfg["edge_chance"] if choice in (1, 6) else cfg["mid_chance"]
+    near = [n for n in (choice - 1, choice + 1) if 1 <= n <= 6]
+    r = random.random() * 100
+    if r < exact:
+        return choice, cfg["jackpot_mult"], "🔥 ДЖЕКПОТ"
+    r -= exact
+    for n in near:
+        if r < cfg["near_chance"]:
+            return n, cfg["near_mult"], "🤏 Рядом"
+        r -= cfg["near_chance"]
+    others = [n for n in range(1, 7) if n != choice and n not in near]
+    return random.choice(others), 0, "💨 Мимо"
+
+
+def play_instant(chat_id: int, user, game: str, bet: int, choice=None, reply_to=None) -> None:
+    uid = user.id
+    with game_lock:
+        error = _check_bet(uid, game, bet)
+        if not error and time.time() < _game_busy.get(uid, 0):
+            error = "⏳ Дождись конца прошлой игры."
+        if not error:
+            if game == "casino":
+                reels, mult, title = _roll_casino()
+                shown = " | ".join(SLOT_EMOJI[s] for s in reels)
+                frames_fn = lambda: _slot_frames(reels)
+            elif game == "dice":
+                value, mult, title = _roll_dice(choice)
+                shown = f"Твоё число: <b>{choice}</b> · Выпало: <b>{value}</b>"
+                frames_fn = lambda: _dice_frames(value)
+            else:
+                cfg = gcfg("coin")
+                won = random.random() * 100 < cfg["win_chance"]
+                side = choice if won else ("tails" if choice == "heads" else "heads")
+                mult = cfg["win_mult"] if won else 0
+                title = "🎉 Угадал" if won else "💨 Не угадал"
+                shown = "Выпал <b>орёл</b>" if side == "heads" else "Выпала <b>решка</b>"
+                frames_fn = lambda: _coin_frames(side)
+            payout = int(bet * mult)
+            user_coins[uid] = user_coins.get(uid, 0) - bet + payout
+            _game_busy[uid] = time.time() + ANIM_DELAY
+    if error:
+        bot.send_message(chat_id, error, reply_to_message_id=reply_to)
+        return
+    _mark_games_dirty()
+    g = GAMES[game]
+    log_action(uid, f"Деп: {g['name']}", f"ставка {bet}, выплата {payout}")
+    money = f"Выплата: <b>{payout}</b> (ставка {bet})" if payout else f"Проиграно: <b>{bet}</b>"
+    head = f"{g['icon']} <b>{g['name'].upper()}</b> · {_player(user)}"
+    result = f"{head}\n{THICK_LINE}\n{shown}\n<b>{title}</b>\n{money}\n{_bal(uid)}"
+    _send_animated(chat_id, f"{head}\nСтавка: <b>{bet}</b>. Крутим…", result, frames_fn, reply_to)
+
+
+# ---------- Шахта ----------
+
+def _mines_mult(bombs: int, opened: int) -> float:
+    cfg = gcfg("mines")
+    mult = cfg["rtp"] / 100
+    for i in range(opened):
+        mult *= (25 - i) / (25 - bombs - i)
+    return min(mult, cfg["max_mult"])
+
+
+def _mines_view(uid: int, s: dict, over: str = None):
+    opened = len(s["open"])
+    mult = _mines_mult(s["n"], opened) if opened else 0
+    kb = InlineKeyboardMarkup(row_width=5)
+    cells = []
+    for i in range(25):
+        if i in s["open"]:
+            label = "💰"
+        elif i in s["duds"]:
+            label = "🧯"
+        elif over and i in s["bombs"]:
+            label = "💣"
+        else:
+            label = "⬜️"
+        cells.append(InlineKeyboardButton(label, callback_data=f"g:n:{uid}" if over else f"g:m:{uid}:{s['id']}:{i}"))
+    kb.add(*cells)
+    text = f"⛏ <b>ШАХТА</b> · {s['name']}\n{THICK_LINE}\nСтавка: <b>{s['bet']}</b> · Бомб: <b>{s['n']}</b>\n"
+    if over:
+        text += f"{over}\n{_bal(uid)}"
+    else:
+        text += f"Открыто: <b>{opened}</b> · Сейчас x<b>{mult:.2f}</b>"
+        if s["duds"]:
+            text += "\n🧯 Осечка! Бомба не сработала."
+        if opened:
+            kb.add(InlineKeyboardButton(f"💰 Забрать {int(s['bet'] * mult)}", callback_data=f"g:mc:{uid}:{s['id']}"))
+    return text, kb
+
+
+def _new_session(chat_id: int, user, game: str, bet: int, data: dict, view_fn, reply_to=None) -> None:
+    uid = user.id
+    key = f"{uid}:{game}"
+    with game_lock:
+        s = game_sessions.get(key)
+        error = None
+        if not s:
+            error = _check_bet(uid, game, bet)
+            if not error:
+                user_coins[uid] -= bet
+                s = {"id": f"{random.randrange(16**6):06x}", "bet": bet, "name": _player(user), **data}
+                game_sessions[key] = s
+        view = view_fn(uid, s) if s else None
+    if error:
+        bot.send_message(chat_id, error, reply_to_message_id=reply_to)
+        return
+    _mark_games_dirty()
+    # незаконченная партия просто показывается заново, новая ставка не списывается
+    bot.send_message(chat_id, view[0], reply_markup=view[1], reply_to_message_id=reply_to)
+
+
+def start_mines(chat_id: int, user, bet: int, bombs: int, reply_to=None) -> None:
+    data = {"n": bombs, "bombs": random.sample(range(25), bombs), "open": [], "duds": []}
+    _new_session(chat_id, user, "mines", bet, data, _mines_view, reply_to)
+
+
+def _finish_session(uid: int, game: str, payout: int) -> None:
+    s = game_sessions.pop(f"{uid}:{game}")
+    user_coins[uid] = user_coins.get(uid, 0) + payout
+    log_action(uid, f"Деп: {GAMES[game]['name']}", f"ставка {s['bet']}, выплата {payout}")
+
+
+def mines_action(uid: int, sid: str, cell: int | None):
+    """cell=None — забрать выигрыш. Возвращает (текст, клавиатура) или None."""
+    with game_lock:
+        s = game_sessions.get(f"{uid}:mines")
+        if not s or s["id"] != sid:
+            return None
+        if cell is not None:
+            if cell in s["open"] or cell in s["duds"]:
+                return None
+            if cell in s["bombs"]:
+                if random.random() * 100 < gcfg("mines")["dud_chance"]:
+                    s["bombs"].remove(cell)
+                    s["duds"].append(cell)
+                    return _mines_view(uid, s)
+                _finish_session(uid, "mines", 0)
+                return _mines_view(uid, s, f"💥 <b>Бомба!</b> Проиграно: <b>{s['bet']}</b>")
+            s["open"].append(cell)
+        if not s["open"]:
+            return None
+        mult = _mines_mult(s["n"], len(s["open"]))
+        no_safe_left = len(s["open"]) + len(s["duds"]) >= 25 - len(s["bombs"])
+        if cell is None or mult >= gcfg("mines")["max_mult"] or no_safe_left:
+            payout = int(s["bet"] * mult)
+            _finish_session(uid, "mines", payout)
+            return _mines_view(uid, s, f"✅ <b>Выигрыш: {payout}</b> (x{mult:.2f})")
+        return _mines_view(uid, s)
+
+
+# ---------- Дилер ----------
+
+def _new_deck() -> list:
+    deck = [r + s for r in ["2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"] for s in "♠♥♦♣"]
+    random.shuffle(deck)
+    return deck
+
+
+def _score(hand: list) -> int:
+    total, aces = 0, 0
+    for card in hand:
+        rank = card[:-1]
+        if rank == "A":
+            total += 11
+            aces += 1
+        else:
+            total += 10 if rank in ("J", "Q", "K") else int(rank)
+    while total > 21 and aces:
+        total -= 10
+        aces -= 1
+    return total
+
+
+def _draw(deck: list, hand: list, luck: float) -> None:
+    card = deck.pop()
+    if _score(hand + [card]) > 21 and random.random() * 100 < luck:
+        for i, other in enumerate(deck):
+            if _score(hand + [other]) <= 21:
+                deck[i], card = card, other
+                break
+    hand.append(card)
+
+
+def _dealer_settle(player: list, dealer: list, deck: list, cfg: dict):
+    """(множитель выплаты, текст итога). Дилер добирает здесь же."""
+    ps = _score(player)
+    if ps > 21:
+        return 0, "💥 Перебор!"
+    natural = ps == 21 and len(player) == 2
+    if natural and not (len(dealer) == 1 and _score(dealer + [deck[-1]]) == 21):
+        return cfg["blackjack_mult"], "🔥 21 с двух карт!"
+    while _score(dealer) < cfg["dealer_stand"]:
+        _draw(deck, dealer, cfg["dealer_luck"])
+    ds = _score(dealer)
+    if natural and ds == 21 and len(dealer) == 2:
+        return 1, "🤝 Ничья, ставка возвращена"
+    if ds > 21 or ps > ds:
+        return cfg["win_mult"], "🎉 Победа!"
+    if ps == ds:
+        return 1, "🤝 Ничья, ставка возвращена"
+    return 0, "💨 Дилер сильнее"
+
+
+def _dealer_view(uid: int, s: dict, over: str = None):
+    cfg = gcfg("dealer")
+    ps = _score(s["p"])
+    kb = InlineKeyboardMarkup()
+    text = (f"🃏 <b>ДИЛЕР</b> · {s['name']}\n{THICK_LINE}\nСтавка: <b>{s['bet']}</b>\n"
+            f"Дилер: {' '.join(s['d'])}{'' if over else ' 🂠'} ({_score(s['d'])})\n"
+            f"Ты: {' '.join(s['p'])} (<b>{ps}</b>)\n")
+    if over:
+        text += f"{THICK_LINE}\n{over}\n{_bal(uid)}"
+    else:
+        text += f"<i>Чтобы выиграть, нужно больше {_num(cfg['min_score'])} и не больше 21.</i>"
+        buttons = [InlineKeyboardButton("➕ Карту", callback_data=f"g:d:{uid}:{s['id']}:hit")]
+        if ps > cfg["min_score"]:
+            buttons.append(InlineKeyboardButton("✋ Хватит", callback_data=f"g:d:{uid}:{s['id']}:stand"))
+        kb.row(*buttons)
+    return text, kb
+
+
+def _dealer_open(uid: int, s: dict):
+    """Первый показ партии: 21 с раздачи рассчитывается сразу."""
+    if _score(s["p"]) == 21:
+        return dealer_action(uid, s["id"], "stand")
+    return _dealer_view(uid, s)
+
+
+def start_dealer(chat_id: int, user, bet: int, reply_to=None) -> None:
+    deck = _new_deck()
+    data = {"p": [deck.pop(), deck.pop()], "d": [deck.pop()], "deck": deck}
+    _new_session(chat_id, user, "dealer", bet, data, _dealer_open, reply_to)
+
+
+def dealer_action(uid: int, sid: str, action: str):
+    with game_lock:
+        s = game_sessions.get(f"{uid}:dealer")
+        if not s or s["id"] != sid:
+            return None
+        cfg = gcfg("dealer")
+        if action == "hit":
+            _draw(s["deck"], s["p"], cfg["player_luck"])
+            if _score(s["p"]) < 21:
+                return _dealer_view(uid, s)
+        elif _score(s["p"]) <= cfg["min_score"] and _score(s["p"]) != 21:
+            return None
+        mult, title = _dealer_settle(s["p"], s["d"], s["deck"], cfg)
+        payout = int(s["bet"] * mult)
+        _finish_session(uid, "dealer", payout)
+        money = f"Выплата: <b>{payout}</b>" if payout else f"Проиграно: <b>{s['bet']}</b>"
+        return _dealer_view(uid, s, f"<b>{title}</b>\n{money}")
+
+
+# ---------- Команды игроков ----------
+
+def _choice_keyboard(game: str, uid: int, bet: int) -> InlineKeyboardMarkup:
+    kb = InlineKeyboardMarkup(row_width=3)
+    if game == "dice":
+        options = [(f"🎲 {n}", n) for n in range(1, 7)]
+    elif game == "mines":
+        options = [(f"💣 {n}", n) for n in range(5, 11)]
+    else:
+        options = [("🦅 Орёл", "heads"), ("1️⃣ Решка", "tails")]
+    kb.add(*[InlineKeyboardButton(t, callback_data=f"g:c:{uid}:{game}:{bet}:{v}") for t, v in options])
+    return kb
+
+
+def _parse_choice(game: str, raw: str):
+    raw = raw.lower().replace("ё", "е")
+    if game == "coin":
+        return {"орел": "heads", "heads": "heads", "решка": "tails", "tails": "tails"}.get(raw)
+    if raw.isdigit():
+        n = int(raw)
+        if (game == "dice" and 1 <= n <= 6) or (game == "mines" and 5 <= n <= 10):
+            return n
+    return None
+
+
+def _run_game(chat_id: int, user, game: str, bet: int, choice, reply_to=None) -> None:
+    if game == "mines":
+        start_mines(chat_id, user, bet, choice, reply_to)
+    elif game == "dealer":
+        start_dealer(chat_id, user, bet, reply_to)
+    else:
+        play_instant(chat_id, user, game, bet, choice, reply_to)
+
+
+def _handle_game_message(message, game: str) -> None:
+    uid = message.from_user.id
+    g = GAMES[game]
+    if not is_feature_enabled(f"game_{game}", uid):
+        bot.reply_to(message, f"❌ Игра «{g['name']}» сейчас выключена. Список: /games")
+        return
+    s = game_sessions.get(f"{uid}:{game}")
+    if s:  # вернуть незаконченную партию
+        view = (_mines_view if game == "mines" else _dealer_view)(uid, s)
+        bot.reply_to(message, view[0], reply_markup=view[1])
+        return
+    parts = message.text.split()
+    if len(parts) < 2 or not re.fullmatch(r"[0-9]{1,9}", parts[1]):
+        bot.reply_to(message, f"{g['icon']} <b>{g['name']}</b>\n{g['desc']}\n\n"
+                              f"Как играть: <code>{g['cmd']}</code> или «{g['word']}»\n{_bal(uid)}")
+        return
+    bet = int(parts[1])
+    choice = _parse_choice(game, parts[2]) if len(parts) > 2 else None
+    if game in ("dice", "mines", "coin") and choice is None:
+        error = _check_bet(uid, game, bet)
+        if error:
+            bot.reply_to(message, error)
+            return
+        question = {"dice": "На какое число ставишь?", "mines": "Сколько бомб?", "coin": "Орёл или решка?"}[game]
+        bot.reply_to(message, f"{g['icon']} Ставка <b>{bet}</b>. {question}",
+                     reply_markup=_choice_keyboard(game, uid, bet))
+        return
+    _run_game(message.chat.id, message.from_user, game, bet, choice, message.message_id)
+
+
+@bot.message_handler(commands=['casino', 'dice', 'mines', 'dealer', 'coin'])
+def game_command(message):
+    game = message.text.split()[0][1:].split("@")[0].lower()
+    _handle_game_message(message, game)
+
+
+_GAME_WORDS = {"казино": "casino", "кости": "dice", "шахта": "mines", "дилер": "dealer", "монетка": "coin"}
+# только «слово + ставка», чтобы бот не отвечал на обычные разговоры
+_GAME_TEXT_RE = re.compile(r"^\s*(казино|кости|шахта|дилер|монетка)\s+\d+(\s+\S+)?\s*$", re.IGNORECASE)
+
+
+@bot.message_handler(func=lambda m: bool(m.text) and bool(_GAME_TEXT_RE.match(m.text)))
+def game_word(message):
+    _handle_game_message(message, _GAME_WORDS[message.text.split()[0].lower()])
+
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("g:"))
+def game_callback(call):
+    parts = call.data.split(":")
+    kind, uid = parts[1], int(parts[2])
+    if call.from_user.id != uid:
+        bot.answer_callback_query(call.id, "Это чужая игра. Начни свою: /games", show_alert=True)
+        return
+    chat_id, msg_id = call.message.chat.id, call.message.message_id
+    if kind == "n":  # клетки законченной партии
+        bot.answer_callback_query(call.id)
+        return
+
+    if kind == "c":  # выбор числа / бомб / стороны
+        game, bet, choice = parts[3], int(parts[4]), _parse_choice(parts[3], parts[5])
+        with game_lock:
+            if (chat_id, msg_id) in _used_choice_msgs:
+                bot.answer_callback_query(call.id)
+                return
+            _used_choice_msgs.add((chat_id, msg_id))
+        bot.answer_callback_query(call.id)
+        try:
+            bot.delete_message(chat_id, msg_id)
+        except Exception:
+            pass
+        _run_game(chat_id, call.from_user, game, bet, choice)
+        return
+
+    if kind == "m":
+        view = mines_action(uid, parts[3], int(parts[4]))
+    elif kind == "mc":
+        view = mines_action(uid, parts[3], None)
+    else:
+        view = dealer_action(uid, parts[3], parts[4])
+    bot.answer_callback_query(call.id, None if view else "Этот ход уже недоступен")
+    if view:
+        _mark_games_dirty()
+        safe_edit_text(chat_id, msg_id, view[0], view[1])
+
+
+# ---------- /games ----------
+
+def _odds_text(game: str) -> str:
+    c = gcfg(game)
+    n = _num
+    if game == "casino":
+        return (f"777: {n(c['jackpot_chance'])}% → x{n(c['jackpot_mult'])}\n"
+                f"Три в ряд: {n(c['triple_chance'])}% → x{n(c['triple_mult'])}\n"
+                f"Пара: {n(c['pair_chance'])}% → x{n(c['pair_mult'])}")
+    if game == "dice":
+        return (f"Точное число: {n(c['edge_chance'])}% (1 и 6), {n(c['mid_chance'])}% (2–5) → x{n(c['jackpot_mult'])}\n"
+                f"Каждое соседнее: {n(c['near_chance'])}% → x{n(c['near_mult'])}")
+    if game == "mines":
+        return (f"Коэффициент выплат {n(c['rtp'])}%, максимум x{n(c['max_mult'])}, "
+                f"осечка бомбы {n(c['dud_chance'])}%")
+    if game == "dealer":
+        return (f"Нужно больше {n(c['min_score'])}, дилер берёт до {n(c['dealer_stand'])}\n"
+                f"Победа x{n(c['win_mult'])}, 21 с двух карт x{n(c['blackjack_mult'])}\n"
+                f"Удача (шанс заменить карту с перебором): ты {n(c['player_luck'])}%, дилер {n(c['dealer_luck'])}%")
+    return f"Шанс выигрыша {n(c['win_chance'])}% → x{n(c['win_mult'])}"
+
+
+@bot.message_handler(commands=['games'])
+def games_command(message):
+    blocks = []
+    for key, g in GAMES.items():
+        c = gcfg(key)
+        status = "✅ включена" if features.get(f"game_{key}", True) else "❌ выключена"
+        blocks.append(f"{g['icon']} <b>{g['name']}</b> — {status}\n"
+                      f"<blockquote>{g['desc']}\n{_odds_text(key)}\n"
+                      f"Ставка: {_num(c['min_bet'])}–{_num(c['max_bet'])}\n"
+                      f"Команда: <code>{g['cmd']}</code> или «{g['word']}»</blockquote>")
+    bot.reply_to(message, f"🎮 <b>ДЕП-ИГРЫ</b>\nИграют только на монетки. "
+                          f"Множитель считается от ставки (x1 — вернули ставку).\n\n" + "\n".join(blocks))
+
+
+# ---------- Админка деп-игр ----------
+
+def _rtp_text(game: str) -> str:
+    """Сколько в среднем возвращается игроку с каждой ставки."""
+    c = gcfg(game)
+    if game == "casino":
+        value = sum(c[f"{k}_chance"] * c[f"{k}_mult"] for k in ("jackpot", "triple", "pair"))
+    elif game == "dice":
+        value = max(c["edge_chance"] * c["jackpot_mult"] + c["near_chance"] * c["near_mult"],
+                    c["mid_chance"] * c["jackpot_mult"] + 2 * c["near_chance"] * c["near_mult"])
+    elif game == "coin":
+        value = c["win_chance"] * c["win_mult"]
+    elif game == "mines":
+        value = c["rtp"]
+    else:
+        total, rounds = 0.0, 20000
+        for _ in range(rounds):
+            deck = _new_deck()
+            p, d = [deck.pop(), deck.pop()], [deck.pop()]
+            while _score(p) <= c["min_score"] and _score(p) < 21:
+                _draw(deck, p, c["player_luck"])
+            total += _dealer_settle(p, d, deck, c)[0]
+        value = total / rounds * 100
+    warn = " ⚠️ игроки в плюсе, монеты будут печататься" if value > 100 else ""
+    extra = " (с осечками выше)" if game == "mines" and c["dud_chance"] else ""
+    return f"≈{value:.0f}%{extra}{warn}"
+
+
+def _adm_games_menu(chat_id: int, message_id: int) -> None:
+    kb = InlineKeyboardMarkup()
+    for key, g in GAMES.items():
+        mark = "✅" if features.get(f"game_{key}", True) else "❌"
+        kb.add(InlineKeyboardButton(f"{mark} {g['icon']} {g['name']}", callback_data=f"gadm:g:{key}"))
+    kb.add(InlineKeyboardButton("🔙 Назад", callback_data="adm_back"))
+    safe_edit_text(chat_id, message_id, "🎰 <b>ДЕП-ИГРЫ: настройки</b>\nВыбери игру.", kb)
+
+
+def _adm_game_view(game: str):
+    c, g = gcfg(game), GAMES[game]
+    enabled = features.get(f"game_{game}", True)
+    kb = InlineKeyboardMarkup()
+    kb.add(InlineKeyboardButton("❌ Выключить" if enabled else "✅ Включить", callback_data=f"gadm:t:{game}"))
+    for key, label, *_ in GAME_PARAMS[game] + _BET_PARAMS:
+        kb.add(InlineKeyboardButton(f"{label}: {_num(c[key])}", callback_data=f"gadm:s:{game}:{key}"))
+    kb.add(InlineKeyboardButton("♻️ Сбросить", callback_data=f"gadm:r:{game}"))
+    kb.add(InlineKeyboardButton("🔙 Назад", callback_data="gadm:menu"))
+    text = (f"{g['icon']} <b>{g['name']}</b> — {'✅ включена' if enabled else '❌ выключена (админам доступна)'}\n"
+            f"Средний возврат игроку: <b>{_rtp_text(game)}</b>")
+    return text, kb
+
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("gadm:"))
+def adm_games_callback(call):
+    uid = call.from_user.id
+    if not is_admin(uid):
+        bot.answer_callback_query(call.id)
+        return
+    bot.answer_callback_query(call.id)
+    parts = call.data.split(":")
+    action = parts[1]
+    chat_id, msg_id = call.message.chat.id, call.message.message_id
+    if action == "menu":
+        _adm_games_menu(chat_id, msg_id)
+        return
+    game = parts[2]
+    if action == "t":
+        features[f"game_{game}"] = not features.get(f"game_{game}", True)
+        save_features()
+    elif action == "r":
+        settings.setdefault("games", {})[game] = json.loads(json.dumps(DEFAULT_GAMES[game]))
+        save_settings()
+    elif action == "s":
+        key = parts[3]
+        label, low, high = next((p[1], p[2], p[3]) for p in GAME_PARAMS[game] + _BET_PARAMS if p[0] == key)
+        set_state(uid, "adm_game_value", game=game, key=key)
+        bot.send_message(chat_id, f"Новое значение «{label}» (от {_num(low)} до {_num(high)}).\n"
+                                  f"Сейчас: <b>{_num(gcfg(game)[key])}</b>\nОтмена: /cancel")
+        return
+    safe_edit_text(chat_id, msg_id, *_adm_game_view(game))
+
+
+@bot.message_handler(func=check_state("adm_game_value"))
+def adm_games_value(message):
+    uid = message.from_user.id
+    if not is_admin(uid):
+        clear_state(uid)
+        return
+    raw = message.text.strip().replace(",", ".")
+    if raw.lower() == "/cancel":
+        clear_state(uid)
+        bot.reply_to(message, "Отменено.")
+        return
+    data = get_state_data(uid)
+    game, key = data["game"], data["key"]
+    _, label, low, high, is_int = next(p for p in GAME_PARAMS[game] + _BET_PARAMS if p[0] == key)
+    try:
+        value = float(raw)
+        if not (low <= value <= high) or (is_int and value != int(value)):
+            raise ValueError
+    except ValueError:
+        bot.reply_to(message, f"❌ Нужно {'целое ' if is_int else ''}число от {_num(low)} до {_num(high)}.")
+        return
+    value = int(value) if value == int(value) else value
+    c = {**gcfg(game), key: value}
+    problem = None
+    if c["min_bet"] > c["max_bet"]:
+        problem = "Мин. ставка больше максимальной."
+    elif game == "casino" and c["jackpot_chance"] + c["triple_chance"] + c["pair_chance"] > 100:
+        problem = "Сумма шансов больше 100%."
+    elif game == "dice" and max(c["edge_chance"] + c["near_chance"], c["mid_chance"] + 2 * c["near_chance"]) > 100:
+        problem = "Точное число и соседи вместе больше 100%."
+    if problem:
+        bot.reply_to(message, f"❌ {problem} Введи другое значение или /cancel.")
+        return
+    settings.setdefault("games", {})[game] = c
+    save_settings()
+    clear_state(uid)
+    text, kb = _adm_game_view(game)
+    bot.send_message(message.chat.id, text, reply_markup=kb)
+
+
+# ---------- Сохранение ----------
+
+def _load_game_sessions() -> None:
+    raw = _load_file(GAME_SESSIONS_FILE, {})
+    if isinstance(raw, dict):
+        game_sessions.update(raw)
+
+
+def flush_games() -> None:
+    try:
+        save_coins()
+        with game_lock:
+            snapshot = json.loads(json.dumps(game_sessions))
+        _save(GAME_SESSIONS_FILE, snapshot)
+    except Exception:
+        logging.exception("[GAMES] Ошибка сохранения")
+        _games_dirty.set()
+
+
+def games_save_loop() -> None:
+    """Пишем на GitHub не после каждого клика, а пачкой раз в 10 секунд."""
+    while True:
+        _games_dirty.wait()
+        time.sleep(10)
+        _games_dirty.clear()
+        flush_games()
+
+
+# ============ СТАБИЛЬНОСТЬ И МЕНЮ КОМАНД ============
+
+def self_ping_loop() -> None:
+    """Не даёт бесплатному Web Service на Render уснуть через 15 минут без запросов."""
+    url = (os.getenv("RENDER_EXTERNAL_URL") or "").rstrip("/")
+    if not url:
+        return
+    while True:
+        time.sleep(600)
+        try:
+            requests.get(f"{url}/health", timeout=15)
+        except Exception as exc:
+            print(f"[PING] {exc}")
+
+
+def register_bot_commands() -> None:
+    """Добавляет новые команды в меню «/», не стирая уже настроенные."""
+    base = [("start", "Запуск"), ("help", "Помощь"), ("countryball", "Получить карточку"),
+            ("inventory", "Инвентарь"), ("profile", "Профиль"), ("top", "Топ игроков"), ("bonus", "Бонус")]
+    new = [("games", "Деп-игры: правила и шансы"), ("casino", "Казино"), ("dice", "Кости"),
+           ("mines", "Шахта"), ("dealer", "Дилер"), ("coin", "Монетка"), ("report", "Пожаловаться на игрока")]
+    try:
+        current = bot.get_my_commands() or [BotCommand(c, d) for c, d in base]
+        have = {c.command for c in current}
+        bot.set_my_commands(list(current) + [BotCommand(c, d) for c, d in new if c not in have])
+    except Exception as exc:
+        print(f"[COMMANDS] {exc}")
+
+
 app = Flask(__name__)
 
 # Состояние доступности Telegram API обновляется диагностическим потоком.
@@ -12127,9 +12980,13 @@ def main():
     print("[START] Загрузка данных...")
     _prefetch_github_data()
     load_data()
-    ensure_winter_season_event()
+    # необязательные шаги: их ошибка не должна ронять весь бот
+    for step in (ensure_winter_season_event, _load_auctions, _load_game_sessions):
+        try:
+            step()
+        except Exception:
+            logging.exception("[START] Ошибка на шаге %s", step.__name__)
     threading.Thread(target=refresh_leaderboard_names, name="leaderboard-names", daemon=True).start()
-    _load_auctions()
     # Получаем username бота
     try:
         me = bot.get_me()
@@ -12146,6 +13003,9 @@ def main():
     threading.Thread(target=blocked_expiry_loop, daemon=True).start()
     threading.Thread(target=events_cleanup_loop, daemon=True).start()
     threading.Thread(target=winter_loop, name="winter-event-loop", daemon=True).start()
+    threading.Thread(target=games_save_loop, name="games-save", daemon=True).start()
+    threading.Thread(target=self_ping_loop, name="self-ping", daemon=True).start()
+    register_bot_commands()
 
     # Статистика при запуске
     print(f"\n{'='*50}")
@@ -12196,6 +13056,10 @@ if __name__ == "__main__":
         stream=sys.stdout,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    # Render останавливает процесс сигналом SIGTERM — успеваем сохранить данные
+    def _on_sigterm(signum, frame):
+        raise SystemExit(0)
+    signal.signal(signal.SIGTERM, _on_sigterm)
     try:
         main()
     except (KeyboardInterrupt, SystemExit):
@@ -12206,5 +13070,7 @@ if __name__ == "__main__":
             save_vip_promos()
             save_blocked_users()
             save_reports()
+            if _games_dirty.is_set():
+                flush_games()
         except Exception:
             pass
