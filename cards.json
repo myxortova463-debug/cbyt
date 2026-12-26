@@ -1,7 +1,9 @@
 {
   "CRW CountryBalls": {
     "rarity": "Секретная",
-    "photo": "AgACAgIAAyEFAATZG3fqAAIBjWrdPbdjzgoDIwpN8na3MlSyqts6AAL9ImsbcOfoSiJECpRHkRAJAQADAgADeQADPQQ"
+    "photo": "AgACAgIAAyEFAAT7qT64AAIKXmsv0vdh8ktNIIUcpkP2JHfMgChnAAIsKWsbK8SBSRcxF9tAjuMnAQADAgADeQADPQQ",
+    "media_type": "photo",
+    "media": ""
   },
   "саморез": {
     "rarity": "Секретная",
