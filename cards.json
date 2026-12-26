@@ -31,7 +31,9 @@
   },
   "Чинк CountryBalls": {
     "rarity": "Легендарная",
-    "photo": "AgACAgIAAyEFAATZG3fqAAIBsGrd4Q3JC_e1jU5REpoclhur6j3PAALMIWsb_8rwSmkXgIxUGaGDAQADAgADeQADPQQ"
+    "photo": "AgACAgIAAyEFAAT7qT64AAIJCGstDjjjnbZnZ1klNujpyUAy8mMnAAKXJmsbRfhoSXOvRIU-IkpFAQADAgADeQADPQQ",
+    "media_type": "photo",
+    "media": ""
   },
   "Mr.World CountryBalls": {
     "rarity": "Эпическая",
