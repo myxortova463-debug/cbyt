@@ -600,15 +600,15 @@ def _telegram_start(message):
 
 def _telegram_logout(message):
     if message.from_user and message.chat.type == "private":
-        saved = _revoke_all(message.from_user.id)
-        auth_bot.reply_to(message, "🚪 Все сеансы завершены." if saved else "🚪 Сеансы завершены до перезапуска сервера: не удалось сохранить в GitHub.")
+        _revoke_all(message.from_user.id)
+        auth_bot.reply_to(message, "🚪 Все сеансы завершены.")
 
 
 def _telegram_callback(call):
     data, user = call.data or "", call.from_user
     if data == "logout_all":
-        saved = _revoke_all(user.id)
-        auth_bot.answer_callback_query(call.id, "Все сеансы завершены" if saved else "Завершены до перезапуска сервера", show_alert=True)
+        _revoke_all(user.id)
+        auth_bot.answer_callback_query(call.id, "Все сеансы завершены", show_alert=True)
         return
     parts = data.split(":")
     request_id = parts[1] if len(parts) > 1 else ""

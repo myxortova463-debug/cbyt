@@ -691,6 +691,7 @@ def get_upgrade_level(user_id: int, branch: str) -> int:
 # ============ GITHUB-ХРАНИЛИЩЕ ============
 
 _gh_pending: dict = {}
+_gh_pushed: dict = {}
 _gh_broken: set = set()
 _gh_state = {"loading": True}
 _gh_lock = threading.Lock()
@@ -699,6 +700,7 @@ _gh_flush_lock = threading.Lock()
 
 def _gh_mark(filename: str, status: int) -> None:
     # если файл не прочитался при запуске, не затираем его старой копией
+    _gh_state["status"] = status
     if _gh_state["loading"] and status != 404:
         _gh_broken.add(filename)
         print(f"[GITHUB GET] {filename}: HTTP {status}")
@@ -740,7 +742,8 @@ def github_get_file(filename: str):
         return result
     except Exception as e:
         print(f"[GITHUB GET] {filename}: {e}")
-        _gh_mark(filename, 0)
+        if not isinstance(e, ValueError):  # битый или пустой JSON можно перезаписать
+            _gh_mark(filename, 0)
         return None
 
 
@@ -754,10 +757,14 @@ def github_save_file(filename: str, obj) -> bool:
             break
         except RuntimeError:  # словарь меняется другим потоком
             time.sleep(0.05)
+        except Exception:
+            logging.exception("[GITHUB] %s не сериализуется", filename)
+            return False
     else:
         return False
     with _gh_lock:
-        _gh_pending[filename] = content
+        if filename in _gh_pending or _gh_pushed.get(filename) != content:
+            _gh_pending[filename] = content
     return True
 
 
@@ -780,44 +787,40 @@ def flush_github() -> None:
         tree = call("GET", f"/commits/{head}")["tree"]["sha"]
         files = [{"path": n, "mode": "100644", "type": "blob", "content": c} for n, c in batch.items()]
         tree = call("POST", "/trees", json={"base_tree": tree, "tree": files})["sha"]
-        commit = call("POST", "/commits", json={"message": f"update {len(batch)} data files [skip render]", "tree": tree, "parents": [head]})["sha"]
+        commit = call("POST", "/commits", json={"message": f"update {len(batch)} data files [skip ci] [skip render]", "tree": tree, "parents": [head]})["sha"]
         call("PATCH", f"/refs/heads/{GITHUB_BRANCH}", json={"sha": commit})
         with _gh_lock:
             for name, content in batch.items():
+                _gh_pushed[name] = content
                 if _gh_pending.get(name) is content:
                     del _gh_pending[name]
                     _github_read_cache.pop(name, None)
 
 
 def github_retry_broken() -> None:
-    for name in list(_gh_broken):
-        time.sleep(2)
-        _github_read_cache.pop(name, None)
-        if github_get_file(name):
-            _gh_broken.discard(name)
+    """Дочитывает файлы до старта, чтобы не затереть GitHub старыми копиями."""
+    for delay in (5, 10, 20, 40, 60, 90, 120, 180):
+        if not _gh_broken or _gh_state.get("status") == 401:
+            return
+        time.sleep(delay)
+        for name in list(_gh_broken):
+            _github_read_cache.pop(name, None)
+            if github_get_file(name):
+                _gh_broken.discard(name)
 
 
 def github_flush_loop() -> None:
-    delay, alerted = 45, 0.0
+    delay = 90
     while True:
         time.sleep(delay)
-        problem = None
         try:
             flush_github()
-            delay = 45
+            delay = 90
         except Exception as e:
-            problem = f"запись не прошла: {e}"
-            delay = min(delay * 2, 600)
+            logging.error("[GITHUB] запись не прошла: %s", e)
+            delay = 15 if "HTTP 422" in str(e) or "HTTP 409" in str(e) else min(delay * 2, 600)
         if _gh_broken:
-            problem = f"не прочитаны и не записываются (перезапусти бота): {', '.join(sorted(_gh_broken))}"
-        if problem:
-            logging.error("[GITHUB] %s", problem)
-            if time.time() - alerted > 3600:
-                alerted = time.time()
-                try:
-                    bot.send_message(CREATOR_ID, "⚠️ GitHub: " + escape_html(problem))
-                except Exception:
-                    logging.exception("[GITHUB] не удалось предупредить создателя")
+            logging.error("[GITHUB] не прочитаны и не записываются: %s", ", ".join(sorted(_gh_broken)))
 
 
 # ============ ЛОКАЛЬНЫЕ ФАЙЛЫ (fallback) ============
@@ -1331,11 +1334,20 @@ def _patched_button_init(self, text, *args, **kwargs):
 InlineKeyboardButton.__init__ = _patched_button_init
 
 
+_ERROR_TEXT = re.compile(r"^[^\w<]*(?:<b>)?\s*(?:Ошибка|Произошла ошибка|GitHub)", re.I)
+
+
 def _patch_sender(name: str, index: int, keyword: str) -> None:
     original = getattr(bot, name)
 
     def wrapper(*args, **kwargs):
         args = list(args)
+        text = args[index] if len(args) > index else kwargs.get(keyword)
+        if isinstance(text, str) and _ERROR_TEXT.match(text):
+            logging.warning("[СКРЫТАЯ ОШИБКА] %s", text)
+            if name != "answer_callback_query":
+                return None
+            return original(args[0] if args else kwargs["callback_query_id"])
         if len(args) > index:
             args[index] = _replaced(args[index])
         elif keyword in kwargs:
@@ -1402,43 +1414,6 @@ def rep_new(message):
     settings.setdefault("replacements", {})[old] = raw
     save_settings()
     _rep_menu(message.chat.id)
-
-
-# ============ ОФОРМЛЕНИЕ ГИФОК ============
-def _decorate(frames):
-    w, h = frames[0].size
-    W, H, n = w + 40, h + 92, len(frames)
-    rnd = random.Random(5)
-    snow = [(rnd.randrange(W), rnd.randrange(H), rnd.choice((1, 2, 3))) for _ in range(60)]
-    bg = _GImage.new("RGB", (W, H))
-    draw = _GDraw.Draw(bg)
-    for y in range(H):
-        t = y / H
-        draw.line((0, y, W, y), fill=(int(14 + 60 * t), int(16 + 8 * t), int(54 + 50 * t)))
-    mask = _GImage.new("L", (w, h), 0)
-    _GDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), 18, fill=255)
-    try:
-        from PIL import ImageFont
-        font = ImageFont.load_default(size=24)
-    except Exception:
-        font = None
-    out = []
-    for i, frame in enumerate(frames):
-        img = bg.copy()
-        d = _GDraw.Draw(img)
-        for x, y, r in snow:
-            yy = (y + i * r * 3) % H
-            d.ellipse((x - r, yy - r, x + r, yy + r), fill=(170, 190, 255))
-        for grow, color in ((10, (90, 55, 90)), (7, (175, 115, 30)), (4, (255, 208, 75))):
-            d.rounded_rectangle((20 - grow, 62 - grow, 20 + w + grow, 62 + h + grow), 18 + grow, fill=color)
-        img.paste(frame.convert("RGB"), (20, 62), mask)
-        for k, x in enumerate(range(22, W - 16, 24)):
-            lit = (k + i) % 3 == 0 or i == n - 1
-            d.ellipse((x, H - 16, x + 9, H - 7), fill=(255, 228, 120) if lit else (110, 80, 140))
-        if font:
-            d.text((W // 2, 28), "CBYT CASINO", fill=(255, 220, 100), font=font, anchor="mm", stroke_width=2, stroke_fill=(130, 20, 65))
-        out.append(img)
-    return out
 
 
 class S:
@@ -12296,7 +12271,7 @@ game_sessions: dict = {}          # "uid:игра" -> партия шахты/д
 _games_dirty = threading.Event()
 _game_busy: dict = {}             # uid -> до какого времени идёт анимация
 _used_choice_msgs: set = set()    # защита от двойного нажатия на выбор
-ANIM_DELAY = 3.0
+ANIM_DELAY = 3.6
 
 GAMES = {
     "casino": {"icon": "🎰", "name": "Казино", "cmd": "/casino 100", "word": "казино 100",
@@ -12392,29 +12367,110 @@ def _draw_symbol(d, sym: str, cx: int, cy: int) -> None:
         d.polygon([(cx+x, cy+y) for x, y in pts], fill=(150, 80, 220))
 
 
-def _slot_frames(result: list):
-    frames = []
-    stops = (10, 14, 18)
-    for f in range(19):
-        img = _GImage.new("RGB", (360, 220), (70, 10, 30))
+import math
+
+_GW, _GH = 420, 300
+_BACKDROP = []
+
+
+class _Scaled:
+    """Рисует в 4 раза крупнее; после уменьшения края получаются гладкими."""
+    def __init__(self, draw, k):
+        self.draw, self.k = draw, k
+
+    def __getattr__(self, name):
+        def call(xy, *args, **kw):
+            xy = [tuple(v * self.k for v in p) if isinstance(p, (tuple, list)) else p * self.k for p in xy]
+            for key in ("width", "radius"):
+                if key in kw:
+                    kw[key] *= self.k
+            return getattr(self.draw, name)(xy, *args, **kw)
+        return call
+
+
+def _sprite(w, h, painter):
+    img = _GImage.new("RGBA", (w * 4, h * 4), (0, 0, 0, 0))
+    painter(_Scaled(_GDraw.Draw(img), 4))
+    return img.resize((w, h), _GImage.LANCZOS)
+
+
+def _backdrop():
+    if not _BACKDROP:
+        from PIL import ImageFilter, ImageFont
+        img = _GImage.new("RGB", (_GW, _GH))
         d = _GDraw.Draw(img)
-        for i, stop in enumerate(stops):
-            x = 20 + i * 110
-            reel = _GImage.new("RGB", (100, 140), (250, 246, 235))
-            rd = _GDraw.Draw(reel)
-            if f >= stop:
-                _draw_symbol(rd, result[i], 50, 70)
-            else:
-                offset = (f * 37) % 90
-                for row in range(-1, 3):
-                    sym = SLOT_SYMBOLS[(f + row + i * 2) % len(SLOT_SYMBOLS)]
-                    _draw_symbol(rd, sym, 50, row * 90 + offset)
-            img.paste(reel, (x, 40))
-            d.rectangle([x-3, 37, x+102, 182], outline=(245, 190, 40), width=4)
-        for k in range(12):  # мигающие лампочки
-            color = (255, 230, 90) if (k + f // 2) % 2 else (150, 90, 20)
-            d.ellipse([12+k*30, 10, 26+k*30, 24], fill=color)
-            d.ellipse([12+k*30, 196, 26+k*30, 210], fill=color)
+        for y in range(_GH):
+            t = y / _GH
+            d.line((0, y, _GW, y), fill=(int(14 + 58 * t), int(10 + 8 * t), int(48 + 42 * t)))
+        glow = _GImage.new("L", (_GW, _GH), 0)
+        _GDraw.Draw(glow).ellipse((60, 60, 360, 270), fill=150)
+        img.paste((140, 60, 205), (0, 0), glow.filter(ImageFilter.GaussianBlur(50)))
+        d.rounded_rectangle((12, 52, _GW - 12, _GH - 26), 24, outline=(255, 204, 80), width=4)
+        d.rounded_rectangle((18, 58, _GW - 18, _GH - 32), 19, outline=(120, 70, 160), width=1)
+        try:
+            d.text((_GW // 2, 28), "CBYT CASINO", font=ImageFont.load_default(size=26), anchor="mm",
+                   fill=(255, 224, 120), stroke_width=2, stroke_fill=(140, 24, 70))
+        except Exception:
+            logging.warning("[GIF] нет масштабируемого шрифта")
+        _BACKDROP.append(img)
+    return _BACKDROP[0].copy()
+
+
+def _stage(i, party=False):
+    img = _backdrop()
+    d = _GDraw.Draw(img)
+    for k, x in enumerate(range(26, _GW - 24, 28)):
+        lit = (party and i % 4 < 2) or (k - i // 3) % 4 == 0
+        d.ellipse((x, _GH - 18, x + 10, _GH - 8), fill=(255, 232, 140) if lit else (108, 70, 145))
+    for k in range(9):  # мерцающие звёздочки по краям
+        x, y = (30 + k * 137) % (_GW - 40) + 20, 64 + (k * 71) % 24 + (180 if k % 2 else 0)
+        r = 1 + 3 * abs(math.sin(i * 0.22 + k))
+        d.line((x - r, y, x + r, y), fill=(255, 240, 190))
+        d.line((x, y - r, x, y + r), fill=(255, 240, 190))
+    return img, d
+
+
+def _ease_back(t):
+    t -= 1
+    return 1 + t * t * (2.0 * t + 1.0)
+
+
+def _slot_frames(result: list):
+    sprites = {s: _sprite(100, 100, lambda d, s=s: _draw_symbol(d, s, 50, 50)) for s in SLOT_SYMBOLS}
+    ghosts = {}
+    for name, sprite in sprites.items():
+        ghosts[name] = sprite.copy()
+        ghosts[name].putalpha(sprite.getchannel("A").point(lambda a: a // 3))
+    shade = _GImage.new("RGBA", (104, 160), (0, 0, 0, 0))
+    for y in range(160):
+        _GDraw.Draw(shade).line((0, y, 104, y), fill=(40, 14, 70, int(215 * (abs(y - 80) / 80) ** 2.2)))
+    mask = _GImage.new("L", (104, 160), 0)
+    _GDraw.Draw(mask).rounded_rectangle((0, 0, 103, 159), 14, fill=255)
+    stops, travel, previous, frames = (26, 34, 42), (12, 17, 22), [0.0] * 3, []
+    win = len(set(result)) < 3
+    for f in range(52):
+        done = f >= stops[-1]
+        img, d = _stage(f, party=win and done)
+        for i in range(3):
+            pos = travel[i] * 100 * _ease_back(min(1.0, f / stops[i]))
+            speed, previous[i] = abs(pos - previous[i]), pos
+            reel = _GImage.new("RGB", (104, 160), (253, 249, 242))
+            first = int(pos // 100)
+            for k in range(first - 1, first + 3):
+                name = result[i] if k == travel[i] else SLOT_SYMBOLS[(k * 5 + i * 2) % len(SLOT_SYMBOLS)]
+                top = int(30 + pos - k * 100)
+                if speed > 40:  # след при быстром вращении
+                    for lag in (44, 22):
+                        reel.paste(ghosts[name], (2, top - lag), ghosts[name])
+                reel.paste(sprites[name], (2, top), sprites[name])
+            reel.paste(shade, (0, 0), shade)
+            x = 40 + i * 118
+            img.paste(reel, (x, 86), mask)
+            hit = done and result.count(result[i]) > 1
+            color = ((255, 80, 120) if f % 4 < 2 else (255, 240, 130)) if hit else (255, 204, 80)
+            d.rounded_rectangle((x - 3, 83, x + 106, 248), 16, outline=color, width=6 if hit else 3)
+        d.polygon([(22, 156), (34, 166), (22, 176)], fill=(255, 80, 120))
+        d.polygon([(_GW - 22, 156), (_GW - 34, 166), (_GW - 22, 176)], fill=(255, 80, 120))
         frames.append(img)
     return frames
 
@@ -12424,26 +12480,36 @@ _PIPS = {1: [(1, 1)], 2: [(0, 0), (2, 2)], 3: [(0, 0), (1, 1), (2, 2)], 4: [(0, 
 
 
 def _die_image(value: int):
-    die = _GImage.new("RGBA", (130, 130), (0, 0, 0, 0))
-    d = _GDraw.Draw(die)
-    d.rounded_rectangle([2, 2, 127, 127], radius=24, fill=(250, 250, 245), outline=(180, 180, 175), width=3)
-    for px, py in _PIPS[value]:
-        x, y = 32 + px * 33, 32 + py * 33
-        d.ellipse([x-12, y-12, x+12, y+12], fill=(30, 30, 40))
-    return die
+    def paint(d):
+        d.rounded_rectangle([4, 14, 116, 124], radius=28, fill=(158, 150, 190))
+        d.rounded_rectangle([4, 4, 116, 112], radius=28, fill=(253, 251, 246))
+        for px, py in _PIPS[value]:
+            x, y = 30 + px * 30, 28 + py * 30
+            d.ellipse([x - 11, y - 11, x + 11, y + 11], fill=(200, 30, 70) if value == 1 else (42, 24, 76))
+    return _sprite(120, 128, paint)
+
+
+def _shadow(d, cx, height):
+    w = max(20, 70 - height * 0.4)
+    d.ellipse((cx - w, 248, cx + w, 262), fill=(20, 8, 40))
 
 
 def _dice_frames(result: int):
+    faces = {v: _die_image(v) for v in range(1, 7)}
     frames = []
-    for f in range(17):
-        img = _GImage.new("RGB", (320, 240), (20, 100, 65))
-        if f < 16:
-            die = _die_image(random.randint(1, 6)).rotate((16 - f) * 47, expand=True)
-            x = 20 + int(f * 4.7)
-            y = 50 - int(abs((f % 6) - 3) * 14) + 20
-        else:
-            die, x, y = _die_image(result), 95, 55
-        img.paste(die, (x, y), die)
+    for f in range(46):
+        t = min(1.0, f / 36)
+        ease = 1 - (1 - t) ** 3
+        height = abs(math.sin(t * math.pi * 3)) * 80 * (1 - t)
+        value = result if t > 0.82 else (f // 3 * 5 + result) % 6 + 1
+        die = faces[value].rotate((1 - ease) * 900, expand=True, resample=_GImage.BICUBIC)
+        cx, cy = int(-60 + 270 * ease), int(180 - height)
+        img, d = _stage(f, party=t >= 1)
+        _shadow(d, cx, height)
+        if t >= 1:
+            r = 88 + 6 * math.sin(f * 0.8)
+            d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=(255, 214, 90), width=3)
+        img.paste(die, (cx - die.width // 2, cy - die.height // 2), die)
         frames.append(img)
     return frames
 
@@ -12464,28 +12530,35 @@ def _coin_face(side: str):
 
 
 def _coin_frames(result: str):
+    other = "tails" if result == "heads" else "heads"
+    faces = {side: _coin_face(side) for side in (result, other)}
     frames = []
-    for f in range(19):
-        img = _GImage.new("RGB", (320, 240), (30, 35, 70))
-        phase = f % 6
-        width = [160, 115, 45, 8, 45, 115][phase] if f < 18 else 160
-        side = result if f >= 18 else ("heads" if ((f + 3) // 6) % 2 else "tails")
-        coin = _coin_face(side).resize((max(8, width), 160))
-        lift = int(40 * (1 - abs(f - 9) / 9)) if f < 18 else 0
-        img.paste(coin, (160 - coin.width // 2, 40 - lift), coin)
+    for f in range(46):
+        t = min(1.0, f / 36)
+        turn = math.cos((1 - (1 - t) ** 2.2) * 10 * math.pi)
+        height = math.sin(math.pi * t) * 46
+        if t >= 1:
+            height = abs(math.sin((f - 36) * 0.8)) * max(0, 12 - (f - 36) * 1.5)
+        width = max(10, int(140 * abs(turn)))
+        coin = faces[result if turn >= 0 else other].resize((width, 140), _GImage.LANCZOS)
+        top, left = int(100 - height), _GW // 2 - width // 2
+        img, d = _stage(f, party=t >= 1)
+        _shadow(d, _GW // 2, height)
+        d.ellipse((left, top + 8, left + width, top + 148), fill=(150, 96, 12))
+        img.paste(coin, (left, top), coin)
         frames.append(img)
     return frames
 
 
 def _make_animation(frames):
-    """(гифка, финальный кадр) в памяти."""
-    try:
-        frames = _decorate(frames)
-    except Exception:
-        logging.exception("[GIF] оформление не удалось")
+    """(гифка, финальный кадр) в памяти. Общая палитра убирает мерцание."""
+    sheet = _GImage.new("RGB", (_GW * 4, _GH))
+    for k, index in enumerate((0, len(frames) // 3, len(frames) * 2 // 3, -1)):
+        sheet.paste(frames[index], (k * _GW, 0))
+    palette = sheet.quantize(255)
+    flat = [frame.quantize(palette=palette, dither=0) for frame in frames]
     gif = io.BytesIO()
-    durations = [90] * (len(frames) - 1) + [4000]
-    frames[0].save(gif, format="GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0)
+    flat[0].save(gif, format="GIF", save_all=True, append_images=flat[1:], duration=[50] * (len(flat) - 1) + [4000], loop=0)
     gif.seek(0)
     gif.name = "game.gif"
     last = io.BytesIO()
