@@ -7,6 +7,50 @@
   "vip_exp_mult": 2.0,
   "vip_coins_mult": 2.0,
   "trade_daily_limit": 0,
+  "games": {
+    "casino": {
+      "min_bet": 10,
+      "max_bet": 10000,
+      "jackpot_chance": 3,
+      "triple_chance": 10,
+      "pair_chance": 22,
+      "jackpot_mult": 10,
+      "triple_mult": 3,
+      "pair_mult": 1.5
+    },
+    "dice": {
+      "min_bet": 10,
+      "max_bet": 10000,
+      "edge_chance": 16.7,
+      "mid_chance": 15,
+      "near_chance": 16.7,
+      "jackpot_mult": 5,
+      "near_mult": 0.5
+    },
+    "mines": {
+      "min_bet": 10,
+      "max_bet": 10000,
+      "rtp": 95,
+      "dud_chance": 0,
+      "max_mult": 50
+    },
+    "dealer": {
+      "min_bet": 10,
+      "max_bet": 10000,
+      "min_score": 17,
+      "dealer_stand": 17,
+      "player_luck": 0,
+      "dealer_luck": 0,
+      "win_mult": 2,
+      "blackjack_mult": 2.5
+    },
+    "coin": {
+      "min_bet": 10,
+      "max_bet": 10000,
+      "win_chance": 48,
+      "win_mult": 2
+    }
+  },
   "rarities": {
     "Обычная": {
       "emoji": "⚪",
@@ -117,7 +161,7 @@
   "texts": {
     "start": "👋 <b>Привет коллекционер!</b>\nТут ты можешь получать коллекционные карточки, собирать коллекцию и становиться лучшим!\n\n<b>Как начать?</b>\n<i>Отправь команду «карта»</i>\n\n<blockquote>Узнать все функции можно по команде /help</blockquote>",
     "start_group": "🎮 <b>ВНИМАНИЕ, КОЛЛЕКЦИОНЕРЫ!</b>\n\n<i>Меня добавили в этот чат, чтобы вы могли получать карточки!</i>\n\n<blockquote>🎯 <b>КАК ИГРАТЬ:</b>\n1️⃣ Напишите «карта» или /countryball\n2️⃣ Собирайте коллекцию\n3️⃣ Поднимайтесь в топе</blockquote>\n\n▬▬▬▬▬▬▬▬▬▬▬▬▬▬\n\n💡 <b>Вы также можете добавить бота в свой чат или играть в личном чате с ботом</b>\nУзнать все функции можно по команде /help",
-    "help": "❄️ <b>CBYT · ПОМОЩЬ И ПОДДЕРЖКА</b>\n<i>Добро пожаловать в зимний сезон!</i>\n\n🎮 <b>Обычные команды</b>\n<blockquote>• /start — Приветствие\n• /countryball — Получить карточку\n• /inventory — Ваш инвентарь\n• /profile — Ваш профиль\n• /top — Общий рейтинг\n• /bonus — Бонус за подписку\n• /daily — Ежедневная награда\n• /vip — Купить VIP\n• /upgrade — Обычная прокачка\n• /trade — Передача валют и карт\n• /auction — Аукцион карт\n• промо #КОД — Активировать промокод\n• /help — Эта справка\n</blockquote>\n\n🎄 <b>НОВОГОДНИЕ КОМАНДЫ</b>\n<blockquote>☃️ /throw — Бросить снежок в босса\n⚒ /winterupgrade — Зимние улучшения\n🎄 /tree — Новогодняя ёлка\n</blockquote>\n\n▬▬▬▬▬▬▬▬▬▬▬▬▬▬",
+    "help": "❄️ <b>CBYT · ПОМОЩЬ И ПОДДЕРЖКА</b>\n<i>Добро пожаловать в зимний сезон!</i>\n\n🎮 <b>Обычные команды</b>\n<blockquote>• /start — Приветствие\n• /countryball — Получить карточку\n• /inventory — Ваш инвентарь\n• /profile — Ваш профиль\n• /games — Деп-игры\n• /top — Общий рейтинг\n• /report [причина] — Жалоба на игрока\n• /bonus — Бонус за подписку\n• /daily — Ежедневная награда\n• /vip — Купить VIP\n• /upgrade — Обычная прокачка\n• /trade — Передача валют и карт\n• /auction — Аукцион карт\n• промо #КОД — Активировать промокод\n• /help — Эта справка\n</blockquote>\n\n🎄 <b>НОВОГОДНИЕ КОМАНДЫ</b>\n<blockquote>• /throw — Бросить снежок в босса\n• /winterupgrade — Зимние улучшения\n• /tree — Новогодняя ёлка\n</blockquote>\n\n▬▬▬▬▬▬▬▬▬▬▬▬▬▬",
     "card_caption": "👤 {name}, Вам выпала карточка «{card}»",
     "card_quote": "{emoji} Редкость: {rarity}\n📚 Ваша коллекция: [{collection}/{total}]\n💎 Получено опыта: +{exp}\n💸 Получено монеток: +{coins}",
     "card_dup": "Эта карточка уже есть в коллекции",
