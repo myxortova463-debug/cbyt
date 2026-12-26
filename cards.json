@@ -234,5 +234,13 @@
     "media": "",
     "hidden": false,
     "available_until": null
+  },
+  "ПИЗДАБОТУ": {
+    "rarity": "Админская",
+    "photo": "AgACAgIAAyEFAAT7qT64AAIKtGsv9XCjNrg5cFngosnpZqKObhf_AALfKWsbK8SBSdg0Ip5tsoxuAQADAgADeAADPQQ",
+    "media_type": "photo",
+    "media": "",
+    "hidden": false,
+    "available_until": null
   }
 }
