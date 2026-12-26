@@ -198,5 +198,21 @@
     "media": "",
     "hidden": false,
     "available_until": null
+  },
+  "Мистер Болл": {
+    "rarity": "Мифическая",
+    "photo": "AgACAgIAAyEFAAT7qT64AAIJR2suBY81RxHfdFluDfLbr6ey8RwbAALhIWsbYhBxSZJGhjzHy7w4AQADAgADeQADPQQ",
+    "media_type": "photo",
+    "media": "",
+    "hidden": false,
+    "available_until": null
+  },
+  "Республика Саха": {
+    "rarity": "Обычная",
+    "photo": "AgACAgIAAyEFAAT7qT64AAIJYGsuGSlALPyW80fTmG_mBrEO7waGAAJYImsbYhBxSaOaUxCatEFMAQADAgADeQADPQQ",
+    "media_type": "photo",
+    "media": "",
+    "hidden": false,
+    "available_until": null
   }
 }
