@@ -49,12 +49,12 @@
       "last_throw": 1797433751.623697
     },
     "5956091492": {
-      "snowballs": 255,
+      "snowballs": 257,
       "mandarins": 24000,
       "damage_level": 9,
       "mandarin_level": 2,
       "tree_level": 5,
-      "last_throw": 1798298145.537995
+      "last_throw": 1798303406.49715
     },
     "8890762352": {
       "snowballs": 7,
@@ -465,12 +465,12 @@
       "last_throw": 1797923381.402047
     },
     "8192873158": {
-      "snowballs": 25,
+      "snowballs": 36,
       "mandarins": 2320,
       "damage_level": 0,
       "mandarin_level": 0,
       "tree_level": 1,
-      "last_throw": 1797763759.740853
+      "last_throw": 1798303445.368769
     },
     "8669265463": {
       "snowballs": 4,
@@ -647,10 +647,61 @@
       "mandarin_level": 0,
       "tree_level": 1,
       "last_throw": 1798298133.661202
+    },
+    "7051721636": {
+      "snowballs": 0,
+      "mandarins": 0,
+      "damage_level": 0,
+      "mandarin_level": 0,
+      "tree_level": 1,
+      "last_throw": 0
+    },
+    "6986171552": {
+      "snowballs": 19,
+      "mandarins": 0,
+      "damage_level": 0,
+      "mandarin_level": 0,
+      "tree_level": 1,
+      "last_throw": 1798303450.506227
+    },
+    "8924866826": {
+      "snowballs": 6,
+      "mandarins": 0,
+      "damage_level": 0,
+      "mandarin_level": 0,
+      "tree_level": 1,
+      "last_throw": 1798303407.238373
+    },
+    "5482649183": {
+      "snowballs": 2,
+      "mandarins": 0,
+      "damage_level": 0,
+      "mandarin_level": 0,
+      "tree_level": 1,
+      "last_throw": 1798303434.944018
     }
   },
-  "boss": null,
-  "next_boss_at": 1798303369.377921,
+  "boss": {
+    "hp": 489380,
+    "max_hp": 500000,
+    "ends_at": 1798303549.631577,
+    "damage": {
+      "6986171552": 190,
+      "8924866826": 60,
+      "8192873158": 110,
+      "5956091492": 10240,
+      "5482649183": 20
+    },
+    "throws": {
+      "6986171552": 19,
+      "8924866826": 6,
+      "8192873158": 11,
+      "5956091492": 2,
+      "5482649183": 2
+    },
+    "name": "❄️ Ледяной хранитель"
+  },
+  "next_boss_at": 1798305169.631577,
   "settings": {
     "event_enabled": true,
     "boss_enabled": true,
