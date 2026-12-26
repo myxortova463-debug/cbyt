@@ -275,6 +275,37 @@ def public_site_texts():
         return jsonify({}), 200
 
 
+@app.route("/api/faq", methods=["GET", "OPTIONS"])
+def public_faq():
+    if request.method == "OPTIONS":
+        return _json_options()
+    try:
+        return jsonify(_github_file("faq.json")[0].get("items", []))
+    except Exception:
+        logging.warning("Could not load FAQ")
+        return jsonify([])
+
+
+@app.route("/api/admin/faq", methods=["PUT", "OPTIONS"])
+def admin_faq():
+    if request.method == "OPTIONS":
+        return _json_options()
+    _, error = _require_admin()
+    if error:
+        return error
+    if not GITHUB_TOKEN:
+        return jsonify({"error": "github_token_missing"}), 503
+    rows = (request.get_json(silent=True) or {}).get("items", [])
+    items = [{"q": str(r.get("q", "")).strip()[:200], "a": str(r.get("a", "")).strip()[:1500]} for r in rows[:50] if isinstance(r, dict)]
+    items = [r for r in items if r["q"] and r["a"]]
+    try:
+        _github_write_json("faq.json", {"items": items}, "Update website FAQ")
+    except Exception:
+        logging.exception("Could not save FAQ")
+        return jsonify({"error": "github_write_failed"}), 502
+    return jsonify({"ok": True, "items": items})
+
+
 @app.route("/api/admin/texts", methods=["GET", "PUT", "OPTIONS"])
 def admin_texts():
     if request.method == "OPTIONS":

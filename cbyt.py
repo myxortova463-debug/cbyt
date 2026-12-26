@@ -56,8 +56,8 @@ bot = telebot.TeleBot(TOKEN, parse_mode="HTML", use_class_middlewares=True)
 bot_username = ""
 
 # GitHub-хранилище (из переменных окружения Render)
-GITHUB_TOKEN = os.getenv("GITHUB_TOKEN")
-GITHUB_REPO = os.getenv("GITHUB_REPO")
+GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "").strip()
+GITHUB_REPO = os.getenv("GITHUB_REPO", "").strip() or "myxortova463-debug/cbyt"
 GITHUB_BRANCH = "main"
 _github_read_cache = {}
 _github_read_lock = threading.Lock()
@@ -768,33 +768,95 @@ def github_save_file(filename: str, obj) -> bool:
     return True
 
 
+_gh_status = {"saved_at": 0.0, "error": None, "check": None, "checked_at": 0.0}
+
+
+def _gh_headers() -> dict:
+    return {"Authorization": f"Bearer {GITHUB_TOKEN}", "Accept": "application/vnd.github+json"}
+
+
+def _mark_saved(name: str, content: str) -> None:
+    with _gh_lock:
+        _gh_pushed[name] = content
+        if _gh_pending.get(name) is content:
+            del _gh_pending[name]
+    _github_read_cache.pop(name, None)
+    _gh_status.update(saved_at=time.time(), error=None)
+
+
+def _commit_batch(batch: dict) -> None:
+    base = f"https://api.github.com/repos/{GITHUB_REPO}/git"
+
+    def call(method, path, **kwargs):
+        r = requests.request(method, base + path, headers=_gh_headers(), timeout=60, **kwargs)
+        if r.status_code >= 300:
+            raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
+        return r.json()
+
+    head = call("GET", f"/ref/heads/{GITHUB_BRANCH}")["object"]["sha"]
+    tree = call("GET", f"/commits/{head}")["tree"]["sha"]
+    files = [{"path": n, "mode": "100644", "type": "blob", "content": c} for n, c in batch.items()]
+    tree = call("POST", "/trees", json={"base_tree": tree, "tree": files})["sha"]
+    commit = call("POST", "/commits", json={"message": f"update {len(batch)} data files [skip ci] [skip render]", "tree": tree, "parents": [head]})["sha"]
+    call("PATCH", f"/refs/heads/{GITHUB_BRANCH}", json={"sha": commit})
+
+
+def _put_file(name: str, content: str) -> None:
+    """Запасной путь: записать один файл."""
+    url = f"https://api.github.com/repos/{GITHUB_REPO}/contents/{name}"
+    r = requests.get(url, headers=_gh_headers(), params={"ref": GITHUB_BRANCH}, timeout=30)
+    body = {"message": f"update {name} [skip ci] [skip render]", "branch": GITHUB_BRANCH,
+            "content": base64.b64encode(content.encode("utf-8")).decode("ascii")}
+    if r.status_code == 200:
+        body["sha"] = r.json()["sha"]
+    r = requests.put(url, headers=_gh_headers(), json=body, timeout=60)
+    if r.status_code not in (200, 201):
+        raise RuntimeError(f"{name}: HTTP {r.status_code}: {r.text[:200]}")
+
+
 def flush_github() -> None:
     with _gh_flush_lock:
         with _gh_lock:
             batch = dict(_gh_pending)
         if not batch:
             return
-        base = f"https://api.github.com/repos/{GITHUB_REPO}/git"
-        headers = {"Authorization": f"Bearer {GITHUB_TOKEN}", "Accept": "application/vnd.github+json"}
-
-        def call(method, path, **kwargs):
-            r = requests.request(method, base + path, headers=headers, timeout=60, **kwargs)
-            if r.status_code >= 300:
-                raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
-            return r.json()
-
-        head = call("GET", f"/ref/heads/{GITHUB_BRANCH}")["object"]["sha"]
-        tree = call("GET", f"/commits/{head}")["tree"]["sha"]
-        files = [{"path": n, "mode": "100644", "type": "blob", "content": c} for n, c in batch.items()]
-        tree = call("POST", "/trees", json={"base_tree": tree, "tree": files})["sha"]
-        commit = call("POST", "/commits", json={"message": f"update {len(batch)} data files [skip ci] [skip render]", "tree": tree, "parents": [head]})["sha"]
-        call("PATCH", f"/refs/heads/{GITHUB_BRANCH}", json={"sha": commit})
-        with _gh_lock:
+        try:
+            _commit_batch(batch)
+        except Exception as e:
+            if any(code in str(e) for code in ("HTTP 401", "HTTP 403", "HTTP 429")):
+                raise
+            logging.warning("[GITHUB] общий коммит не прошёл (%s), пишу по одному", e)
+            failed = []
             for name, content in batch.items():
-                _gh_pushed[name] = content
-                if _gh_pending.get(name) is content:
-                    del _gh_pending[name]
-                    _github_read_cache.pop(name, None)
+                try:
+                    _put_file(name, content)
+                    _mark_saved(name, content)
+                except Exception as error:
+                    failed.append(str(error))
+            if failed:
+                raise RuntimeError("; ".join(failed)[:500])
+            return
+        for name, content in batch.items():
+            _mark_saved(name, content)
+
+
+def github_check() -> str:
+    """Проверяет право записи, не создавая коммит. Результат виден на /health."""
+    if time.time() - _gh_status["checked_at"] > 60:
+        if not GITHUB_TOKEN:
+            result = "нет переменной GITHUB_TOKEN в Render"
+        else:
+            try:
+                r = requests.post(f"https://api.github.com/repos/{GITHUB_REPO}/git/blobs",
+                                  headers=_gh_headers(), json={"content": "ok"}, timeout=15)
+                _gh_status["expires"] = getattr(r, "headers", {}).get("github-authentication-token-expiration")
+                result = {200: "ok", 201: "ok", 401: "401: токен неверный или истёк",
+                          403: "403: нет права записи или лимит GitHub",
+                          404: "404: токен не видит этот репозиторий или не может в него писать"}.get(r.status_code, f"HTTP {r.status_code}")
+            except Exception as e:
+                result = f"нет связи с GitHub: {type(e).__name__}"
+        _gh_status.update(check=result, checked_at=time.time())
+    return _gh_status["check"]
 
 
 def github_retry_broken() -> None:
@@ -810,13 +872,14 @@ def github_retry_broken() -> None:
 
 
 def github_flush_loop() -> None:
-    delay = 90
+    delay = 30
     while True:
         time.sleep(delay)
         try:
             flush_github()
-            delay = 90
+            delay = 30
         except Exception as e:
+            _gh_status["error"] = str(e)[:500]
             logging.error("[GITHUB] запись не прошла: %s", e)
             delay = 15 if "HTTP 422" in str(e) or "HTTP 409" in str(e) else min(delay * 2, 600)
         if _gh_broken:
@@ -1414,6 +1477,179 @@ def rep_new(message):
     settings.setdefault("replacements", {})[old] = raw
     save_settings()
     _rep_menu(message.chat.id)
+
+
+# ============ КРАФТ И ДОСТИЖЕНИЯ ============
+CRAFT_COST = 10
+_craft_lock = threading.Lock()
+
+
+def _rarity_of(name: str):
+    return cards_db.get(name, {}).get("rarity")
+
+
+def _has_rarity(uid: int, rarity: str) -> bool:
+    return any(_rarity_of(n) == rarity for n in user_cards.get(uid, []))
+
+
+ACHIEVEMENTS = (
+    ("start", "Новичок", "10 карт", lambda u: len(user_cards.get(u, [])) >= 10),
+    ("hoard", "Коллекционер", "100 карт", lambda u: len(user_cards.get(u, [])) >= 100),
+    ("unique", "Знаток", "50 разных карт", lambda u: len(set(user_cards.get(u, []))) >= 50),
+    ("rich", "Богач", "100 000 монет", lambda u: user_coins.get(u, 0) >= 100000),
+    ("exp", "Мастер", "50 000 опыта", lambda u: user_exp.get(u, 0) >= 50000),
+    ("secret", "Везунчик", "получить Секретную", lambda u: _has_rarity(u, "Секретная")),
+    ("royal", "Монарх", "получить Королевскую", lambda u: _has_rarity(u, "Королевская")),
+)
+
+
+def title_suffix(uid: int) -> str:
+    key = settings.get("titles", {}).get(str(uid))
+    return next((f" «{title}»" for k, title, _, _c in ACHIEVEMENTS if k == key), "")
+
+
+def _rarity_names() -> list:
+    return list(settings.get("rarities") or DEFAULT_RARITIES)
+
+
+def _craft_menu(uid: int):
+    names = _rarity_names()
+    kb = InlineKeyboardMarkup()
+    for i, rarity in enumerate(names[:-1]):
+        have = sum(_rarity_of(n) == rarity for n in user_cards.get(uid, []))
+        kb.add(InlineKeyboardButton(text=f"{rarity}: {have}/{CRAFT_COST} → {names[i + 1]}", callback_data=f"craft:{i}:{uid}"))
+    return kb
+
+
+@bot.message_handler(commands=["craft"])
+@bot.message_handler(func=lambda m: m.text and m.text.lower() == "крафт")
+def craft_command(message):
+    bot.reply_to(message, f"⚒ <b>КРАФТ</b>\n{CRAFT_COST} карт одной редкости → 1 случайная карта следующей. Сначала тратятся дубликаты.",
+                 reply_markup=_craft_menu(message.from_user.id))
+
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("craft:"))
+def craft_callback(call):
+    _, index, owner = call.data.split(":")
+    uid, i, names = call.from_user.id, int(index), _rarity_names()
+    if str(uid) != owner:
+        bot.answer_callback_query(call.id, "Это чужой крафт", show_alert=True)
+        return
+    with _craft_lock:
+        mine = user_cards.get(uid, [])
+        counts = {}
+        for name in mine:
+            if _rarity_of(name) == names[i]:
+                counts[name] = counts.get(name, 0) + 1
+        prizes = [n for n in cards_db if _rarity_of(n) == names[i + 1]]
+        if sum(counts.values()) < CRAFT_COST or not prizes:
+            bot.answer_callback_query(call.id, "Не хватает карт" if prizes else "Карт следующей редкости пока нет", show_alert=True)
+            return
+        used = [n for n, c in counts.items() for _ in range(c - 1)] + list(counts)
+        for name in used[:CRAFT_COST]:
+            mine.remove(name)
+        prize = random.choice(prizes)
+        mine.append(prize)
+        save_user_cards()
+    bot.answer_callback_query(call.id)
+    safe_edit_text(call.message.chat.id, call.message.message_id,
+                   f"⚒ Готово! Новая карта: <b>{escape_html(prize)}</b> ({names[i + 1]})", _craft_menu(uid))
+
+
+@bot.message_handler(commands=["achievements"])
+@bot.message_handler(func=lambda m: m.text and m.text.lower() == "достижения")
+def achievements_command(message):
+    uid, kb, lines = message.from_user.id, InlineKeyboardMarkup(), []
+    for key, title, need, check in ACHIEVEMENTS:
+        done = check(uid)
+        lines.append(f"{'✅' if done else '🔒'} <b>{title}</b>: {need}")
+        if done:
+            kb.add(InlineKeyboardButton(text=f"Носить «{title}»", callback_data=f"title:{key}:{uid}"))
+    bot.reply_to(message, "🏆 <b>ДОСТИЖЕНИЯ</b>\n\n" + "\n".join(lines) + "\n\nОткрытый титул можно выбрать кнопкой.", reply_markup=kb)
+
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("title:"))
+def title_callback(call):
+    _, key, owner = call.data.split(":")
+    uid = call.from_user.id
+    if str(uid) != owner or not any(k == key and check(uid) for k, _, _n, check in ACHIEVEMENTS):
+        bot.answer_callback_query(call.id, "Этот титул недоступен")
+        return
+    settings.setdefault("titles", {})[owner] = key
+    save_settings()
+    bot.answer_callback_query(call.id, "Титул выбран")
+
+
+# ============ БЭКАП И МУЛЬТИАККАУНТЫ ============
+BACKUP_FILES = ("admins auctions block_history blocked_users bonus bot_settings cards chat_activity daily_rewards features "
+                "game_sessions player_names promo_codes reports tech_mode transfers upgrade_costs user_cards user_coins "
+                "user_cooldowns user_exp user_history user_upgrades vip vip_promos whitelist winter_event youtuber_users").split()
+_transfer_log = None
+
+
+def _transfers() -> list:
+    global _transfer_log
+    if _transfer_log is None:
+        _transfer_log = list(_load_file("transfers.json", []))
+    return _transfer_log
+
+
+def record_transfer(sender: int, receiver: int, amount: int, kind: str) -> None:
+    log = _transfers()
+    log.append([sender, receiver, amount, kind, int(time.time())])
+    del log[:-3000]
+    _save("transfers.json", log)
+
+
+def send_backup(chat_id: int) -> None:
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name in BACKUP_FILES:
+            found = github_get_file(name + ".json")
+            data = found[0] if found else _read_json(name + ".json", None)
+            if data is not None:
+                archive.writestr(name + ".json", json.dumps(data, ensure_ascii=False, indent=1))
+    buf.seek(0)
+    buf.name = f"cbyt-backup-{now_msk():%Y%m%d-%H%M}.zip"
+    bot.send_document(chat_id, buf)
+
+
+def multi_report() -> str:
+    since, incoming = time.time() - 14 * 86400, {}
+    for sender, receiver, amount, kind, ts in _transfers():
+        if ts >= since:
+            totals = incoming.setdefault(receiver, {}).setdefault(sender, [0, 0])
+            totals[1 if kind == "card" else 0] += amount
+    rows = []
+    for receiver, senders in incoming.items():
+        weak = {a: t for a, t in senders.items() if a not in incoming and len(user_cards.get(a, [])) < 40}
+        if len(weak) >= 3:
+            rows.append(f"⚠️ <code>{receiver}</code>: получил от {len(weak)} слабых аккаунтов "
+                        f"{sum(t[0] for t in weak.values()):,} монет и {sum(t[1] for t in weak.values())} карт\n"
+                        f"   от: {', '.join(f'<code>{a}</code>' for a in list(weak)[:8])}")
+    return "🕵️ <b>МУЛЬТИАККАУНТЫ</b> за 14 дней\n\n" + ("\n".join(rows[:20]) or "Подозрительных передач нет. Учёт идёт с этого обновления.")
+
+
+@bot.message_handler(commands=["backup"])
+def backup_command(message):
+    if is_creator(message.from_user.id) and message.chat.type == "private":
+        send_backup(message.chat.id)
+
+
+@bot.message_handler(commands=["multi"])
+def multi_command(message):
+    if is_admin(message.from_user.id) and message.chat.type == "private":
+        bot.send_message(message.chat.id, multi_report())
+
+
+@bot.callback_query_handler(func=lambda c: c.data in ("bk:go", "mx:go"))
+def tools_callback(call):
+    uid = call.from_user.id
+    allowed = is_creator(uid) if call.data == "bk:go" else is_admin(uid)
+    bot.answer_callback_query(call.id, None if allowed else "Только для создателя")
+    if allowed:
+        send_backup(uid) if call.data == "bk:go" else bot.send_message(uid, multi_report())
 
 
 class S:
@@ -2829,6 +3065,8 @@ def give_card(message, show_bonus_button: bool = True,
 
     # Ивенты
     exp_reward, coins_reward = apply_event_buffs(exp_reward, coins_reward)
+    if now_msk().weekday() >= 5:  # выходные: x2 монеты
+        coins_reward *= 2
 
     is_duplicate = card_name in user_cards.get(user_id, [])
 
@@ -3677,6 +3915,8 @@ def profile_command(message):
 
     body += (f"\n☃️ Снежки: <b>{int(winter_stats.get('snowballs', 0)):,}</b>"
              f"\n🍊 Мандаринки: <b>{int(winter_stats.get('mandarins', 0)):,}</b>").replace(",", " ")
+    if title_suffix(user_id):
+        body += f"\n🏷 Титул:{title_suffix(user_id)}"
 
     if vip_text:
         try:
@@ -3805,7 +4045,7 @@ def top_command(message):
         lines = []
         for i, (uid, value) in enumerate(data, start=1):
             medal = medals[i - 1] if i <= 3 else f"{i}."
-            name = _get_user_display_short(uid)
+            name = _get_user_display_short(uid) + title_suffix(uid)
             lines.append(f"{medal} {escape_html(name)} — <b>{value:,}</b>{suffix}")
         return "\n".join(lines)
 
@@ -4245,6 +4485,7 @@ def _do_trade_currency(from_id: int, to_id: int, amount: int, currency: str):
         user_coins[to_id] = user_coins.get(to_id, 0) + amount
         save_coins()
         cur_label = "💸 монеты"
+        record_transfer(from_id, to_id, amount, "coins")
     elif currency == "exp":
         balance = user_exp.get(from_id, 0)
         if balance < amount:
@@ -4576,6 +4817,7 @@ def tc_pick(call):
 
     user_cards[owner_id].remove(card_name)
     user_cards.setdefault(target_id, []).append(card_name)
+    record_transfer(owner_id, target_id, 1, "card")
     save_user_cards()
 
     log_action(owner_id, "Трейд карты (отдал)", f"{card_name} → {target_id}")
@@ -9809,6 +10051,8 @@ def adm_settings_menu(call):
     markup.add(InlineKeyboardButton(text="🎨 Редкости", callback_data="adm_set_rarities"))
     markup.add(InlineKeyboardButton(text="💰 Цены продажи", callback_data="adm_set_sell_prices"))
     markup.add(InlineKeyboardButton(text="⚡ Апгрейдеры", callback_data="upa:menu:-"))
+    markup.add(InlineKeyboardButton(text="💾 Скачать бэкап", callback_data="bk:go"))
+    markup.add(InlineKeyboardButton(text="🕵️ Мультиаккаунты", callback_data="mx:go"))
     markup.add(InlineKeyboardButton(text="🔤 Замена любого текста и кнопки", callback_data="rep:menu:-"))
     markup.add(InlineKeyboardButton(text="📝 Тексты сообщений", callback_data="adm_set_texts"))
     markup.add(InlineKeyboardButton(text="🔘 Тексты кнопок", callback_data="adm_set_buttons"))
@@ -13201,6 +13445,17 @@ def register_bot_commands() -> None:
 
 
 app = Flask(__name__)
+app.config["JSON_AS_ASCII"] = False
+
+
+@app.after_request
+def _allow_site(response):
+    response.headers["Access-Control-Allow-Origin"] = "*"  # панель состояния на сайте
+    return response
+
+
+if hasattr(app, "json"):
+    app.json.ensure_ascii = False
 
 # Состояние доступности Telegram API обновляется диагностическим потоком.
 _health_state = {"started": time.time(), "telegram_ok": False, "telegram_checked": 0.0, "telegram_error": "not checked"}
@@ -13220,6 +13475,15 @@ def health_handler():
         "telegram_api_ok": state["telegram_ok"],
         "telegram_check_age_seconds": telegram_age,
         "telegram_error": state["telegram_error"] if not state["telegram_ok"] else None,
+        "github": {
+            "check": github_check(),
+            "token_expires": _gh_status.get("expires"),
+            "repo": GITHUB_REPO,
+            "seconds_since_save": int(time.time() - _gh_status["saved_at"]) if _gh_status["saved_at"] else None,
+            "last_error": _gh_status["error"],
+            "waiting": sorted(_gh_pending),
+            "not_loaded": sorted(_gh_broken),
+        },
     }, 200
 
 
@@ -13345,6 +13609,7 @@ def main():
     print("[START] Загрузка данных...")
     _prefetch_github_data()
     github_retry_broken()
+    print(f"[GITHUB] проверка записи: {github_check()}")
     load_data()
     # необязательные шаги: их ошибка не должна ронять весь бот
     for step in (ensure_winter_season_event, _load_auctions, _load_game_sessions):
