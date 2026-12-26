@@ -337,12 +337,12 @@
       "last_throw": 1797932288.980125
     },
     "8805741665": {
-      "snowballs": 32,
+      "snowballs": 34,
       "mandarins": 2220,
       "damage_level": 0,
       "mandarin_level": 0,
       "tree_level": 1,
-      "last_throw": 1798298045.431193
+      "last_throw": 1798298052.472143
     },
     "8241424814": {
       "snowballs": 13,
@@ -481,12 +481,12 @@
       "last_throw": 1797917947.988391
     },
     "6396674566": {
-      "snowballs": 40,
+      "snowballs": 46,
       "mandarins": 3035,
       "damage_level": 3,
       "mandarin_level": 0,
       "tree_level": 1,
-      "last_throw": 1798296241.392486
+      "last_throw": 1798298139.295887
     },
     "7950891599": {
       "snowballs": 0,
@@ -639,17 +639,29 @@
       "mandarin_level": 0,
       "tree_level": 1,
       "last_throw": 1798296271.011044
+    },
+    "7731948064": {
+      "snowballs": 1,
+      "mandarins": 0,
+      "damage_level": 0,
+      "mandarin_level": 0,
+      "tree_level": 1,
+      "last_throw": 1798298133.661202
     }
   },
   "boss": {
-    "hp": 499960,
+    "hp": 499450,
     "max_hp": 500000,
     "ends_at": 1798298148.922645,
     "damage": {
-      "8805741665": 40
+      "8805741665": 60,
+      "6396674566": 480,
+      "7731948064": 10
     },
     "throws": {
-      "8805741665": 4
+      "8805741665": 6,
+      "6396674566": 6,
+      "7731948064": 1
     },
     "name": "❄️ Ледяной хранитель"
   },
@@ -674,7 +686,9 @@
       4000,
       5000,
       7500,
-      10000
+      10000,
+      15000,
+      50000
     ],
     "mandarin": [
       250,
