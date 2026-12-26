@@ -145,12 +145,12 @@
       "last_throw": 1797768954.481845
     },
     "7743321752": {
-      "snowballs": 14,
-      "mandarins": 2925,
+      "snowballs": 15,
+      "mandarins": 3750,
       "damage_level": 0,
       "mandarin_level": 0,
       "tree_level": 1,
-      "last_throw": 1797681625.763339
+      "last_throw": 1798294394.585824
     },
     "8877782160": {
       "snowballs": 10,
@@ -615,10 +615,26 @@
       "mandarin_level": 0,
       "tree_level": 1,
       "last_throw": 1797932416.665486
+    },
+    "8890692564": {
+      "snowballs": 12,
+      "mandarins": 1100,
+      "damage_level": 0,
+      "mandarin_level": 0,
+      "tree_level": 1,
+      "last_throw": 1798294428.582751
+    },
+    "6730537851": {
+      "snowballs": 1,
+      "mandarins": 550,
+      "damage_level": 0,
+      "mandarin_level": 0,
+      "tree_level": 1,
+      "last_throw": 1798294505.409033
     }
   },
   "boss": null,
-  "next_boss_at": 1797939467.146757,
+  "next_boss_at": 1798296166.88538,
   "settings": {
     "event_enabled": true,
     "boss_enabled": true,
