@@ -174,7 +174,9 @@
       "seller_name": "Давід",
       "price": 50,
       "created_at": "2026-12-20T15:21:10.298192+03:00",
-      "status": "active"
+      "status": "sold",
+      "buyer_id": 5294459475,
+      "sold_at": "2026-12-27T00:11:34.650947+03:00"
     },
     "22": {
       "card_name": "Воронеж CountryBalls",
@@ -191,7 +193,15 @@
       "price": 10000000,
       "created_at": "2026-12-27T00:07:54.144163+03:00",
       "status": "active"
+    },
+    "24": {
+      "card_name": "Майнс",
+      "seller_id": 5294459475,
+      "seller_name": "Всеволод",
+      "price": 5000,
+      "created_at": "2026-12-27T00:10:56.456049+03:00",
+      "status": "active"
     }
   },
-  "counter": 24
+  "counter": 25
 }
