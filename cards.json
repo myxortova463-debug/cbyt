@@ -214,5 +214,21 @@
     "media": "",
     "hidden": false,
     "available_until": null
+  },
+  "Puvel CountryBalls": {
+    "rarity": "Редкая",
+    "photo": "AgACAgIAAyEFAAT7qT64AAIJZmsuG8FWNlta1vsL9Y5x4nZNluzCAAKcImsbYhBxSQFJbwVSGc3BAQADAgADeQADPQQ",
+    "media_type": "photo",
+    "media": "",
+    "hidden": false,
+    "available_until": null
+  },
+  "СЭР_Кыргызстан": {
+    "rarity": "Обычная",
+    "photo": "AgACAgIAAyEFAAT7qT64AAII-2stDRhFEr-fZn7xMF2plz_-5t7vAAKPJmsbRfhoSe9Jf4DHR3kFAQADAgADeQADPQQ",
+    "media_type": "photo",
+    "media": "",
+    "hidden": false,
+    "available_until": null
   }
 }
