@@ -2516,5 +2516,12 @@
       "action": "Получил карту",
       "details": "Mordovia CountryBalls [Обычная]"
     }
+  ],
+  "8234089354": [
+    {
+      "time": "2026-12-27T13:50:33.146542+03:00",
+      "action": "Получил карту",
+      "details": "Diyorbek CountryBalls [Эпическая]"
+    }
   ]
 }
