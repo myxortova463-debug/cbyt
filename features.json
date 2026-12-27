@@ -1,4 +1,6 @@
 {
+  "country": true,
+  "craft": false,
   "cards": true,
   "inventory": true,
   "profile": true,
@@ -16,5 +18,10 @@
   "sell_cards": true,
   "fines": true,
   "auction": true,
-  "daily_reward": true
+  "daily_reward": true,
+  "game_casino": true,
+  "game_dice": true,
+  "game_mines": true,
+  "game_dealer": true,
+  "game_coin": true
 }
