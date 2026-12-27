@@ -103,8 +103,10 @@
     "cards": [],
     "vip_days": 0,
     "activations": 20,
-    "used": 0,
-    "used_by": [],
+    "used": 1,
+    "used_by": [
+      8192873158
+    ],
     "per_user_limit": 1,
     "youtuber": false,
     "expires_at": null,
