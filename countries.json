@@ -1,0 +1,20 @@
+{
+  "5956091492": {
+    "name": "Окакишии",
+    "flag": "AgACAgIAAyEFAAT7qT64AAIKqmsv7v7iJSOEPqbF3ZxS3gmAe23NAALAKWsbK8SBSQ7DZtE9_ZDiAQADAgADeQADPQQ",
+    "ideology": "fas",
+    "ruler": "@BlockDavidYT",
+    "date": "27 декабря 2026",
+    "coins": 5000,
+    "resources": 100,
+    "pop": 5,
+    "buildings": {},
+    "army": {},
+    "regions": [],
+    "pending": [
+      0,
+      0
+    ],
+    "updated": 1798403911.8799608
+  }
+}
