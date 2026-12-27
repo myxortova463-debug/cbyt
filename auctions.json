@@ -142,7 +142,8 @@
       "seller_name": "Даша",
       "price": 67,
       "created_at": "2026-12-18T12:03:33.587687+03:00",
-      "status": "active"
+      "status": "cancelled",
+      "cancelled_at": "2026-12-27T11:17:28.994479+03:00"
     },
     "18": {
       "card_name": "BelarusBall CountryBalls",
