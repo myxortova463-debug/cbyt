@@ -96,5 +96,19 @@
     "expires_at": null,
     "time_from": null,
     "time_to": null
+  },
+  "ИЗСАЙТА": {
+    "coins": 1200,
+    "exp": 200,
+    "cards": [],
+    "vip_days": 0,
+    "activations": 20,
+    "used": 0,
+    "used_by": [],
+    "per_user_limit": 1,
+    "youtuber": false,
+    "expires_at": null,
+    "time_from": null,
+    "time_to": null
   }
 }
