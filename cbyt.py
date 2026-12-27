@@ -153,6 +153,7 @@ DEFAULT_RARITIES = {
 
 # ============ МЕХАНИКИ (FEATURES) ============
 DEFAULT_FEATURES = {
+    "country": True, "craft": True,
     "cards": True, "inventory": True, "profile": True, "top": True,
     "bonus": True, "vip": True, "upgrade": True, "trade": True, "promo": True,
     "movement": True, "whitelist": True, "tech_mode": True, "events": True, "reports": True,
@@ -1485,7 +1486,7 @@ _craft_lock = threading.Lock()
 
 
 def _rarity_of(name: str):
-    return cards_db.get(name, {}).get("rarity")
+    return get_card_rarity(name)
 
 
 def _has_rarity(uid: int, rarity: str) -> bool:
@@ -1524,36 +1525,92 @@ def _craft_menu(uid: int):
 @bot.message_handler(commands=["craft"])
 @bot.message_handler(func=lambda m: m.text and m.text.lower() == "крафт")
 def craft_command(message):
+    if not is_feature_enabled("craft", message.from_user.id):
+        bot.reply_to(message, CRAFT_OFF)
+        return
     bot.reply_to(message, f"⚒ <b>КРАФТ</b>\n{CRAFT_COST} карт одной редкости → 1 случайная карта следующей. Сначала тратятся дубликаты.",
                  reply_markup=_craft_menu(message.from_user.id))
+
+
+CRAFT_OFF = "🚫 Объединение карт сейчас выключено."
+merge_pending: dict = {}
+
+
+def _craft_pick(uid: int, rarity: str, first: str = None) -> list:
+    """10 карт редкости: сначала копии открытой карты, потом дубликаты, потом одиночные."""
+    counts = {}
+    for name in user_cards.get(uid, []):
+        if _rarity_of(name) == rarity:
+            counts[name] = counts.get(name, 0) + 1
+    used = [first] * counts.pop(first, 0)
+    used += [n for n, c in counts.items() for _ in range(c - 1)] + list(counts)
+    return used[:CRAFT_COST] if len(used) >= CRAFT_COST else []
+
+
+def _craft_apply(uid: int, index: int, first: str = None):
+    names = _rarity_names()
+    with _craft_lock:
+        used = _craft_pick(uid, names[index], first)
+        prizes = [n for n in cards_db if _rarity_of(n) == names[index + 1]]
+        if not used or not prizes:
+            return None
+        for name in used:
+            user_cards[uid].remove(name)
+        prize = random.choice(prizes)
+        user_cards[uid].append(prize)
+        save_user_cards()
+    return prize
 
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith("craft:"))
 def craft_callback(call):
     _, index, owner = call.data.split(":")
     uid, i, names = call.from_user.id, int(index), _rarity_names()
-    if str(uid) != owner:
-        bot.answer_callback_query(call.id, "Это чужой крафт", show_alert=True)
+    if str(uid) != owner or not is_feature_enabled("craft", uid):
+        bot.answer_callback_query(call.id, "Это чужой крафт" if str(uid) != owner else CRAFT_OFF, show_alert=True)
         return
-    with _craft_lock:
-        mine = user_cards.get(uid, [])
-        counts = {}
-        for name in mine:
-            if _rarity_of(name) == names[i]:
-                counts[name] = counts.get(name, 0) + 1
-        prizes = [n for n in cards_db if _rarity_of(n) == names[i + 1]]
-        if sum(counts.values()) < CRAFT_COST or not prizes:
-            bot.answer_callback_query(call.id, "Не хватает карт" if prizes else "Карт следующей редкости пока нет", show_alert=True)
-            return
-        used = [n for n, c in counts.items() for _ in range(c - 1)] + list(counts)
-        for name in used[:CRAFT_COST]:
-            mine.remove(name)
-        prize = random.choice(prizes)
-        mine.append(prize)
-        save_user_cards()
+    prize = _craft_apply(uid, i)
+    if not prize:
+        bot.answer_callback_query(call.id, "Не хватает карт или нет карт следующей редкости", show_alert=True)
+        return
     bot.answer_callback_query(call.id)
     safe_edit_text(call.message.chat.id, call.message.message_id,
                    f"⚒ Готово! Новая карта: <b>{escape_html(prize)}</b> ({names[i + 1]})", _craft_menu(uid))
+
+
+@bot.callback_query_handler(func=lambda c: c.data.split(":")[0] in ("merge", "mergeok", "mergeno"))
+def merge_callback(call):
+    action, owner = call.data.split(":")
+    uid, chat_id = call.from_user.id, call.message.chat.id
+    card = merge_pending.get(uid)
+    if str(uid) != owner or not is_feature_enabled("craft", uid):
+        bot.answer_callback_query(call.id, get_text("wrong_user") if str(uid) != owner else CRAFT_OFF, show_alert=True)
+        return
+    names = _rarity_names()
+    if action == "mergeno" or not card or _rarity_of(card) not in names[:-1]:
+        bot.answer_callback_query(call.id)
+        if action != "merge":
+            safe_edit_text(chat_id, call.message.message_id, "Объединение отменено.")
+        return
+    index = names.index(_rarity_of(card))
+    if action == "mergeok":
+        prize = _craft_apply(uid, index, card)
+        bot.answer_callback_query(call.id)
+        merge_pending.pop(uid, None)
+        safe_edit_text(chat_id, call.message.message_id,
+                       f"⚒ Готово! Новая карта: <b>{escape_html(prize)}</b> ({names[index + 1]})" if prize else "Объединить не получилось: карт уже не хватает.")
+        return
+    used = _craft_pick(uid, names[index], card)
+    if not used:
+        have = sum(_rarity_of(n) == names[index] for n in user_cards.get(uid, []))
+        bot.answer_callback_query(call.id, f"Нужно {CRAFT_COST} карт редкости «{names[index]}», у вас {have}", show_alert=True)
+        return
+    bot.answer_callback_query(call.id)
+    kb = InlineKeyboardMarkup()
+    kb.row(InlineKeyboardButton(text="✅ Объединить", callback_data=f"mergeok:{uid}"),
+           InlineKeyboardButton(text="❌ Отмена", callback_data=f"mergeno:{uid}"))
+    listing = "\n".join(f"• {escape_html(n)} ×{used.count(n)}" for n in dict.fromkeys(used))
+    bot.send_message(chat_id, f"⚒ <b>ОБЪЕДИНЕНИЕ</b>\n\nБудут потрачены:\n{listing}\n\nВзамен: 1 случайная карта редкости <b>{names[index + 1]}</b>.", reply_markup=kb)
 
 
 @bot.message_handler(commands=["achievements"])
@@ -1581,7 +1638,7 @@ def title_callback(call):
 
 
 # ============ БЭКАП И МУЛЬТИАККАУНТЫ ============
-BACKUP_FILES = ("admins auctions block_history blocked_users bonus bot_settings cards chat_activity daily_rewards features "
+BACKUP_FILES = ("countries admins auctions block_history blocked_users bonus bot_settings cards chat_activity daily_rewards features "
                 "game_sessions player_names promo_codes reports tech_mode transfers upgrade_costs user_cards user_coins "
                 "user_cooldowns user_exp user_history user_upgrades vip vip_promos whitelist winter_event youtuber_users").split()
 _transfer_log = None
@@ -1650,6 +1707,583 @@ def tools_callback(call):
     bot.answer_callback_query(call.id, None if allowed else "Только для создателя")
     if allowed:
         send_backup(uid) if call.data == "bk:go" else bot.send_message(uid, multi_report())
+
+
+# ============ СИМУЛЯТОР СТРАНЫ (/country) ============
+COUNTRY_PRICE = 100_000
+COUNTRY_OFF = "🚫 Симулятор страны сейчас выключен."
+LINE = "▬" * 12
+# значок, название, доход %, производство %, армия %, счастье %
+IDEOLOGIES = {"com": ("🟥", "Коммунизм", -10, 20, 10, 0), "dem": ("🟦", "Демократия", 20, 0, -10, 15),
+              "mon": ("🟨", "Монархия", 15, 0, 5, 10), "rep": ("🟩", "Республика", 10, 10, 0, 5),
+              "fas": ("⬛", "Фашизм", 0, 10, 25, -20), "ana": ("🟪", "Анархия", 15, 0, 15, -10)}
+# значок, название, цена, жители, монет/час, ресурсов/час
+BUILDINGS = {"house": ("🏠", "Дом", 500, 5, 0, 0), "farm": ("🌾", "Ферма", 1000, 0, 50, 3),
+             "saw": ("🪵", "Лесопилка", 1500, 0, 70, 4), "mine": ("⛏️", "Шахта", 2000, 0, 100, 5),
+             "plant": ("🏭", "Завод", 5000, 0, 250, 7)}
+# значок, название, монеты, ресурсы, сила
+UNITS = {"inf": ("🔫", "Пехота", 100, 5, 1), "veh": ("🚂", "Техника", 300, 15, 3),
+         "navy": ("🚢", "Морской флот", 1000, 50, 10), "air": ("✈️", "Авиация", 3000, 150, 30)}
+REGIONS = {"eu": ("🏔️", "Лиорея", 10_180_000), "as": ("🏜️", "Зарангар", 44_580_000), "af": ("🌋", "Кальдора", 30_370_000),
+           "na": ("🌲", "Норвинд", 24_710_000), "sa": ("🌴", "Эшмара", 17_840_000), "oc": ("🏝️", "Острова Мирель", 8_600_000)}
+MONTHS = "января февраля марта апреля мая июня июля августа сентября октября ноября декабря".split()
+COUNTRY_CREATE = ("🏭 <b>СОЗДАНИЕ СТРАНЫ</b>\n\nПридумай свою страну! Заполни три пункта:\n\n"
+                  "1. <b>Название</b>\nНапиши название страны (7–20 символов).\nПример: «Империя Солнца», «Новая Земля», «Королевство Тыкв»\n"
+                  "2. <b>Флаг</b>\nОтправь фото флага своей страны.\n3. <b>Идеология</b>\nВыбери идеологию:\n"
+                  + "\n".join(f"— {i[0]} {i[1]}" for i in IDEOLOGIES.values())
+                  + "\nУзнать что даёт каждая идеология: /ideology\n\n⚠️ Название, флаг и идеологию можно выбрать только один раз!\n\n👉 /cancel — отменить")
+COUNTRY_GUIDE = ("📖 <b>ГАЙД ПО ИГРЕ</b>\n\n1. Основание стоит 100 000 монет. У страны своя казна: на старте 5 000 монет и 100 ресурсов.\n"
+                 "2. 🏗️ Постройки приносят монеты и ресурсы каждый час. Доход забирается кнопкой «Собрать доход».\n"
+                 "3. ⚔️ Войска стоят монет и ресурсов и дают силу армии.\n"
+                 "4. 🗺️ Регион достаётся сильнейшему: нужна сила по площади региона, а занятый регион отбивается армией сильнее, чем у владельца.\n"
+                 "5. 🏛️ Идеология меняет доход, производство и армию: /ideology\n"
+                 "6. 🌐 Карта мира: /map")
+_country_cache = None
+_country_lock = threading.Lock()
+
+
+def _countries() -> dict:
+    global _country_cache
+    if _country_cache is None:
+        _country_cache = dict(_load_file("countries.json", {}))
+    return _country_cache
+
+
+def _n(value) -> str:
+    return f"{int(value):,}".replace(",", " ")
+
+
+def _rates(c: dict):
+    _, _, income, production, _, _ = IDEOLOGIES[c["ideology"]]
+    coins = 5 + sum(BUILDINGS[k][4] * v for k, v in c["buildings"].items())
+    resources = sum(BUILDINGS[k][5] * v for k, v in c["buildings"].items())
+    return coins * (100 + income) / 100, resources * (100 + production) / 100
+
+
+def _accrue(c: dict) -> None:
+    """Начисляет доход по старым ставкам до любых изменений."""
+    now = time.time()
+    hours = (now - c["updated"]) / 3600
+    for i, rate in enumerate(_rates(c)):
+        c["pending"][i] += rate * hours
+    c["updated"] = now
+
+
+def _power(c: dict) -> int:
+    return round(sum(UNITS[k][4] * v for k, v in c["army"].items()) * (100 + IDEOLOGIES[c["ideology"]][4]) / 100)
+
+
+def _need(region: str, holder) -> int:
+    base = REGIONS[region][2] // 100_000
+    return max(base, _power(holder) + 1) if holder else base
+
+
+def _holder(region: str):
+    return next((c for c in _countries().values() if region in c["regions"]), None)
+
+
+def _ct_kb(uid: int, rows: list):
+    kb = InlineKeyboardMarkup()
+    for row in rows:
+        kb.row(*[InlineKeyboardButton(text=text, callback_data=f"ct:{action}:{uid}") for text, action in row])
+    return kb
+
+
+def _pairs(items: list) -> list:
+    return [items[i:i + 2] for i in range(0, len(items), 2)]
+
+
+def _country_screen(uid: int, view: str):
+    c = _countries()[str(uid)]
+    icon, ideology, *_, happiness = IDEOLOGIES[c["ideology"]]
+    back = [("🔙 Назад", "main")]
+    money = f"💰 Твои монеты: <b>{_n(c['coins'])}</b>\n📦 Ресурсы: <b>{_n(c['resources'])}</b>"
+    if view == "build":
+        lines = [f"{b[0]} <b>{b[1].upper()}</b> ({c['buildings'].get(k, 0)} шт.)\nСтоимость: {_n(b[2])} монет\nДаёт: "
+                 + (f"+{b[3]} жителей" if b[3] else f"+{b[4]} монет/час +{b[5]} ресурсов/час") for k, b in BUILDINGS.items()]
+        return (f"🏗️ <b>ПОСТРОЙКА</b>\n\n{money}\n\n" + "\n\n".join(lines),
+                _ct_kb(uid, _pairs([(f"{b[0]} {b[1]}", f"b_{k}") for k, b in BUILDINGS.items()]) + [back]))
+    if view == "army":
+        lines = [f"{u[0]} <b>{u[1].upper()}</b> ({c['army'].get(k, 0)} шт.)\n💰 {_n(u[2])} монет\n📦 {u[3]} ресурсов\nСила: {u[4]}" for k, u in UNITS.items()]
+        return (f"⚔️ <b>АРМИЯ</b>\n\n👑 Правитель: {escape_html(c['ruler'])}\n🏛️ Идеология: {icon} {ideology}\n"
+                f"⚔️ Текущая армия: {_n(sum(c['army'].values()))}\n🛡️ Сила армии: {_n(_power(c))}\n\n{money}\n"
+                f"🏭 Эпоха: Индустриальная (1900–1920)\n\n---\n\n" + "\n\n".join(lines),
+                _ct_kb(uid, _pairs([(f"{u[0]} {u[1]}", f"u_{k}") for k, u in UNITS.items()]) + [back]))
+    if view in ("land", "capture", "mine"):
+        area = sum(REGIONS[r][2] for r in c["regions"])
+        head = f"🗺️ <b>ТЕРРИТОРИИ</b>\n\n🌍 Твоя страна: {escape_html(c['name'])}\n📦 Захвачено: {len(c['regions'])} регионов\n📊 Общая площадь: {_n(area)} км²\n🛡️ Сила армии: {_n(_power(c))}\n\n---\n\n"
+        if view == "mine":
+            body = "\n".join(f"{REGIONS[r][0]} {REGIONS[r][1]} — {_n(REGIONS[r][2])} км²" for r in c["regions"]) or "У тебя пока нет регионов."
+            return head + body, _ct_kb(uid, [[("🔙 Назад", "land")]])
+        lines = []
+        for key, (mark, title, size) in REGIONS.items():
+            holder = _holder(key)
+            status = "твой" if holder is c else (f"{escape_html(holder['name'])}, нужна сила {_n(_need(key, holder))}" if holder else f"свободен, нужна сила {_n(_need(key, None))}")
+            lines.append(f"{mark} {title} — {_n(size)} км²\n   {status}")
+        rows = (_pairs([(f"{v[0]} {v[1]}", f"r_{k}") for k, v in REGIONS.items()]) + [[("🔙 Назад", "land")]] if view == "capture"
+                else [[("🗺️ Захватить регион", "capture")], [("📊 Мои территории", "mine")], [("🌐 Карта мира", "worldmap")], back])
+        return head + "🔥 <b>ДОСТУПНЫЕ РЕГИОНЫ:</b>\n\n" + "\n".join(lines), _ct_kb(uid, rows)
+    coins_h, resources_h = _rates(c)
+    production = 1 + sum(v for k, v in c["buildings"].items() if k != "house")
+    text = (f"🏭 Название: <b>{escape_html(c['name'])}</b>\n👑 Правитель: {escape_html(c['ruler'])}\n🏛️ Идеология: {icon} {ideology}\n"
+            f"📅 Основана: {c['date']}\n\n💰 Монеты: <b>{_n(c['coins'])}</b>\n🔨 Ресурсы: <b>{_n(c['resources'])}</b>\n💪 Армия: {_n(sum(c['army'].values()))}\n\n"
+            f"👥 Жители: {_n(c['pop'])}\n😊 Счастье: {100 + happiness}%\n🏠 Производства: {production}\n\n💰 Доход в час: {_n(coins_h)} монет, {_n(resources_h)} ресурсов")
+    return text, _ct_kb(uid, [[("🏗️ Построить", "build")], [("💰 Собрать доход", "collect")], [("⚔️ Армия", "army")], [("🗺️ Территории", "land")], [("🌐 Карта мира", "worldmap")]])
+
+
+@bot.message_handler(commands=["country"])
+def country_command(message):
+    if not is_feature_enabled("country", message.from_user.id):
+        bot.reply_to(message, COUNTRY_OFF)
+        return
+    uid = message.from_user.id
+    c = _countries().get(str(uid))
+    if c:
+        text, kb = _country_screen(uid, "main")
+        bot.send_photo(message.chat.id, c["flag"], caption=text, reply_markup=kb)
+        return
+    bot.reply_to(message, f"🏭 <b>СИМУЛЯТОР СТРАНЫ</b>\n\n🌍 У тебя пока нет своей страны.\nСамое время основать её и начать свой путь правителя!\n\n{LINE}\n\n"
+                          f"💰 Стоимость основания: 100.000 монет\n💵 Твои монеты: <b>{_n(user_coins.get(uid, 0))}</b>\n\n{LINE}\n\n"
+                          "🔥 ЧТО ТЕБЯ ЖДЁТ:\n🏗️ Строй здания\n👥 Развивай население\n💰 Собирай доход\n⚔️ Собирай армию\n🗺️ Захватывай территории\n🏆 Соревнуйся с другими",
+                 reply_markup=_ct_kb(uid, [[("🏗️ Основать страну", "found")], [("📖 Гайд по игре", "guide")]]))
+
+
+@bot.message_handler(commands=["ideology"])
+def ideology_command(message):
+    if not is_feature_enabled("country", message.from_user.id):
+        bot.reply_to(message, COUNTRY_OFF)
+        return
+    blocks = []
+    for icon, title, income, production, army, happiness in IDEOLOGIES.values():
+        stats = (("💰", income, "к доходу"), ("🏭", production, "к производству"), ("⚔️", army, "к армии"), ("😊", happiness, "к счастью"))
+        blocks.append(f"{icon} <b>{title.upper()}</b>\n\n" + "\n".join(f"{e} {'+' if v > 0 else '−'}{abs(v)}% {t}" for e, v, t in stats if v))
+    bot.reply_to(message, f"🏛️ <b>ИДЕОЛОГИИ</b>\n\n{LINE}\n\n" + "\n\n".join(blocks) + f"\n\n{LINE}\n\n⚠️ Идеологию можно выбрать только один раз!")
+
+
+def _ct_state(state: str):
+    # другие команды во время создания работают как обычно, перехватывается только /cancel
+    return lambda m: check_state(state)(m) and (not (m.text or "").startswith("/") or m.text.startswith("/cancel"))
+
+
+@bot.message_handler(func=_ct_state("ct_name"))
+def country_name(message):
+    uid, name = message.from_user.id, " ".join((message.text or "").split())
+    if name.startswith("/cancel"):
+        clear_state(uid)
+        bot.reply_to(message, "Создание страны отменено.")
+    elif not 7 <= len(name) <= 20:
+        bot.reply_to(message, "Нужно от 7 до 20 символов. Напиши другое название или /cancel")
+    else:
+        set_state(uid, "ct_flag", name=name)
+        bot.reply_to(message, "🚩 Теперь отправь фото флага.")
+
+
+@bot.message_handler(content_types=["photo"], func=check_state("ct_flag"))
+def country_flag(message):
+    uid = message.from_user.id
+    set_state(uid, "ct_ideology", name=get_state_data(uid)["name"], flag=message.photo[-1].file_id)
+    bot.reply_to(message, "🏛️ Выбери идеологию. Что даёт каждая: /ideology",
+                 reply_markup=_ct_kb(uid, _pairs([(f"{v[0]} {v[1]}", f"i_{k}") for k, v in IDEOLOGIES.items()])))
+
+
+@bot.message_handler(func=_ct_state("ct_flag"))
+def country_flag_text(message):
+    if (message.text or "").startswith("/cancel"):
+        clear_state(message.from_user.id)
+        bot.reply_to(message, "Создание страны отменено.")
+    else:
+        bot.reply_to(message, "Пришли именно фото флага или /cancel")
+
+
+def _found_country(call, ideology: str) -> None:
+    uid, data = call.from_user.id, get_state_data(call.from_user.id)
+    with _country_lock:
+        if str(uid) in _countries() or not data.get("flag"):
+            bot.answer_callback_query(call.id, "Начни заново: /country", show_alert=True)
+            return
+        if user_coins.get(uid, 0) < COUNTRY_PRICE:
+            bot.answer_callback_query(call.id, "Не хватает монет", show_alert=True)
+            return
+        user_coins[uid] -= COUNTRY_PRICE
+        today = now_msk()
+        user = call.from_user
+        _countries()[str(uid)] = {
+            "name": data["name"], "flag": data["flag"], "ideology": ideology,
+            "ruler": f"@{user.username}" if user.username else user.first_name,
+            "date": f"{today.day} {MONTHS[today.month - 1]} {today.year}",
+            "coins": 5000, "resources": 100, "pop": 5, "buildings": {}, "army": {}, "regions": [],
+            "pending": [0, 0], "updated": time.time(),
+        }
+        save_coins()
+        _save("countries.json", _countries())
+    clear_state(uid)
+    bot.answer_callback_query(call.id)
+    text, kb = _country_screen(uid, "main")
+    bot.send_photo(call.message.chat.id, data["flag"], caption="✅ <b>СТРАНА СОЗДАНА!</b>\n\n" + text, reply_markup=kb)
+    send_map(call.message.chat.id, uid, caption="🌐 Твоя страна появилась на карте мира!")
+
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("ct:"))
+def country_callback(call):
+    _, action, owner = call.data.split(":")
+    uid, chat_id = call.from_user.id, call.message.chat.id
+    if str(uid) != owner:
+        bot.answer_callback_query(call.id, "Это не твоя страна. Напиши /country", show_alert=True)
+        return
+    if not is_feature_enabled("country", uid):
+        bot.answer_callback_query(call.id, COUNTRY_OFF, show_alert=True)
+        return
+    if action == "guide":
+        bot.answer_callback_query(call.id)
+        bot.send_message(chat_id, COUNTRY_GUIDE)
+        return
+    c = _countries().get(owner)
+    if c is None:
+        if action.startswith("i_"):
+            _found_country(call, action[2:])
+        elif user_coins.get(uid, 0) < COUNTRY_PRICE:
+            bot.answer_callback_query(call.id, "Нужно 100.000 монет", show_alert=True)
+        else:
+            set_state(uid, "ct_name")
+            bot.answer_callback_query(call.id)
+            bot.send_message(chat_id, COUNTRY_CREATE + "\n\n✍️ Напиши название:")
+        return
+    if action in ("worldmap", "mine"):
+        bot.answer_callback_query(call.id)
+        send_map(chat_id, uid, own_only=action == "mine")
+        return
+    note, view, captured = None, action, None
+    with _country_lock:
+        _accrue(c)
+        if action == "collect":
+            coins, resources = int(c["pending"][0]), int(c["pending"][1])
+            c["coins"] += coins
+            c["resources"] += resources
+            c["pending"] = [c["pending"][0] - coins, c["pending"][1] - resources]
+            note = f"Собрано: {_n(coins)} монет, {_n(resources)} ресурсов" if coins or resources else "Пока нечего собирать"
+            view = "main"
+        elif action.startswith("b_"):
+            key, view = action[2:], "build"
+            if c["coins"] < BUILDINGS[key][2]:
+                note = "Не хватает монет"
+            else:
+                c["coins"] -= BUILDINGS[key][2]
+                c["buildings"][key] = c["buildings"].get(key, 0) + 1
+                c["pop"] += BUILDINGS[key][3]
+                note = f"Построено: {BUILDINGS[key][1]}"
+        elif action.startswith("u_"):
+            key, view = action[2:], "army"
+            _, title, price, resources, _ = UNITS[key]
+            if c["coins"] < price or c["resources"] < resources:
+                note = "Не хватает монет или ресурсов"
+            else:
+                c["coins"] -= price
+                c["resources"] -= resources
+                c["army"][key] = c["army"].get(key, 0) + 1
+                note = f"Нанято: {title}"
+        elif action.startswith("r_"):
+            key, view = action[2:], "capture"
+            holder = _holder(key)
+            if holder is c:
+                note = "Этот регион уже твой"
+            elif _power(c) < _need(key, holder):
+                note = f"Нужна сила армии {_n(_need(key, holder))}, у тебя {_n(_power(c))}"
+            else:
+                if holder:
+                    holder["regions"].remove(key)
+                c["regions"].append(key)
+                captured = REGIONS[key][1]
+                note = f"Регион захвачен: {REGIONS[key][1]}"
+        _save("countries.json", _countries())
+    bot.answer_callback_query(call.id, note, show_alert=bool(note))
+    text, kb = _country_screen(uid, view)
+    try:
+        if call.message.content_type == "photo":
+            bot.edit_message_caption(text, chat_id=chat_id, message_id=call.message.message_id, reply_markup=kb)
+        else:
+            safe_edit_text(chat_id, call.message.message_id, text, kb)
+    except Exception as e:
+        if "not modified" not in str(e):
+            logging.warning("[COUNTRY] не удалось обновить экран: %s", e)
+    if captured:
+        send_map(chat_id, uid, caption=f"🗺️ <b>Карта изменилась!</b> {escape_html(c['name'])} захватывает: {captured}")
+
+
+# ============ КАРТА ВЫМЫШЛЕННОГО МИРА ============
+MAP_W, MAP_H = 1600, 1000
+LAND_SHAPES = {"na": [(300, 280, 215, 160)], "eu": [(760, 255, 132, 108)], "as": [(1255, 325, 250, 200)],
+               "af": [(800, 650, 182, 188)], "sa": [(395, 715, 135, 172)],
+               "oc": [(1255, 785, 92, 72), (1440, 860, 70, 60), (1425, 665, 56, 46)]}
+# два цвета природы на каждом материке: леса, горы, пустыня, вулканы, джунгли, тропики
+BIOMES = {"na": ((96, 142, 98), (46, 92, 68)), "eu": ((140, 164, 100), (128, 118, 98)), "as": ((232, 202, 128), (190, 140, 82)),
+          "af": ((150, 110, 86), (86, 62, 62)), "sa": ((104, 176, 82), (34, 112, 70)), "oc": ((150, 192, 96), (66, 146, 92))}
+_map_cache: dict = {}
+_flag_cache: dict = {}
+_LATIN = str.maketrans(dict(zip("абвгдежзийклмнопрстуфхцчшщъыьэюяё",
+                                "a,b,v,g,d,e,zh,z,i,y,k,l,m,n,o,p,r,s,t,u,f,h,ts,ch,sh,sch,,y,,e,yu,ya,e".split(","))))
+
+
+def _blob(cx, cy, rx, ry, seed, rough=0.22):
+    """Неровный берег; один и тот же seed всегда даёт одну форму."""
+    rnd = random.Random(str(seed))
+    waves = [(k, rnd.uniform(0, 6.3), rnd.uniform(0.3, 1) * rough / k ** 0.6) for k in range(2, 15)]
+    points = []
+    for i in range(160):
+        a = i / 160 * 2 * math.pi
+        r = 1 + 0.55 * sum(amp * math.sin(k * a + phase) for k, phase, amp in waves)
+        points.append((cx + rx * r * math.cos(a), cy + ry * r * math.sin(a)))
+    return points
+
+
+def _continents() -> dict:
+    return {k: [_blob(*shape, seed=f"{k}{i}") for i, shape in enumerate(shapes)] for k, shapes in LAND_SHAPES.items()}
+
+
+def _noise(size, cell: int, seed):
+    w, h = size[0] // cell + 2, size[1] // cell + 2
+    small = _GImage.frombytes("L", (w, h), random.Random(str(seed)).randbytes(w * h))
+    return small.resize(size, _GImage.BICUBIC)
+
+
+def _land_mask(polygons):
+    mask = _GImage.new("L", (MAP_W, MAP_H), 0)
+    for polygon in polygons:
+        _GDraw.Draw(mask).polygon(polygon, fill=255)
+    return mask
+
+
+def _free(mask, x, y, radius) -> bool:
+    ring = [(x, y)] + [(x + radius * math.cos(i * math.pi / 8), y + radius * math.sin(i * math.pi / 8)) for i in range(16)]
+    return all(0 <= px < MAP_W and 0 <= py < MAP_H and not mask.getpixel((int(px), int(py))) for px, py in ring)
+
+
+def _halo(img, mask, blur: int, color, strength: float) -> None:
+    """Светлое мелководье вокруг суши."""
+    from PIL import ImageFilter
+    soft = mask.resize((MAP_W // 4, MAP_H // 4)).filter(ImageFilter.GaussianBlur(blur / 4)).resize((MAP_W, MAP_H), _GImage.BILINEAR)
+    img.paste(color, (0, 0), soft.point(lambda v: min(255, int(v * strength))))
+
+
+def _paint(img, points, fill, border=None) -> None:
+    """Кусок суши с гладкими краями: fill(box) даёт картинку заливки."""
+    from PIL import ImageChops, ImageFilter
+    xs, ys = [x for x, _ in points], [y for _, y in points]
+    box = (int(min(xs)) - 8, int(min(ys)) - 8, int(max(xs)) + 9, int(max(ys)) + 9)
+    w, h = box[2] - box[0], box[3] - box[1]
+    big = _GImage.new("L", (w * 2, h * 2), 0)
+    _GDraw.Draw(big).polygon([((x - box[0]) * 2, (y - box[1]) * 2) for x, y in points], fill=255)
+    mask = big.resize((w, h), _GImage.LANCZOS)
+    if border:
+        for width, color in ((11, (18, 30, 48)), (7, border)):
+            img.paste(color, box, ImageChops.subtract(mask.filter(ImageFilter.MaxFilter(width)), mask))
+    img.paste(fill(box), box[:2], mask)
+    sand = ImageChops.subtract(mask, mask.filter(ImageFilter.MinFilter(7)))
+    img.paste((240, 220, 160), box, sand.point(lambda v: v if not border else v // 3))
+
+
+def _decorate_land(draw, mask, key: str, polygons) -> None:
+    """Горы, леса, дюны и вулканы."""
+    rnd = random.Random("deco" + key)
+    for polygon in polygons:
+        xs, ys = [x for x, _ in polygon], [y for _, y in polygon]
+        spots = []
+        for _ in range(900):
+            x, y = rnd.uniform(min(xs), max(xs)), rnd.uniform(min(ys), max(ys))
+            if _inside(mask, x, y, 17) and all((x - a) ** 2 + (y - b) ** 2 > 560 for a, b in spots):
+                spots.append((x, y))
+        for x, y in sorted(spots[:max(3, len(spots) * 2 // 3)], key=lambda p: p[1]):
+            kind = {"na": "pine", "eu": "peak", "as": "dune", "af": "peak", "sa": "tree", "oc": "tree"}[key]
+            if kind == "peak" and rnd.random() < 0.45:
+                kind = "tree"
+            if kind == "peak":
+                size = rnd.uniform(11, 20)
+                draw.polygon([(x - size, y + size * .6), (x, y - size * .8), (x + size, y + size * .6)], fill=(112, 100, 96) if key == "eu" else (78, 56, 56))
+                draw.polygon([(x, y - size * .8), (x + size, y + size * .6), (x + size * .15, y + size * .6)], fill=(82, 74, 76) if key == "eu" else (52, 38, 42))
+                cap = (240, 244, 250) if key == "eu" else (255, 122, 48)
+                draw.polygon([(x - size * .36, y - size * .3), (x, y - size * .8), (x + size * .36, y - size * .3), (x, y - size * .42)], fill=cap)
+            elif kind == "pine":
+                draw.polygon([(x - 6, y + 5), (x, y - 11), (x + 6, y + 5)], fill=(28, 72, 52))
+                draw.line((x, y + 5, x, y + 9), fill=(80, 54, 36), width=2)
+            elif kind == "dune":
+                draw.arc((x - 14, y - 5, x + 14, y + 11), 200, 340, fill=(166, 118, 66), width=3)
+                draw.arc((x - 14, y - 8, x + 14, y + 8), 200, 340, fill=(250, 228, 170), width=2)
+            else:
+                dark = (30, 96, 58) if key != "eu" else (70, 112, 64)
+                draw.ellipse((x - 7, y - 6, x + 7, y + 6), fill=dark)
+                draw.ellipse((x - 5, y - 6, x + 2, y), fill=(88, 156, 82))
+
+
+def _inside(mask, x, y, margin) -> bool:
+    return all(0 <= x + dx < MAP_W and 0 <= y + dy < MAP_H and mask.getpixel((int(x + dx), int(y + dy)))
+               for dx, dy in ((0, 0), (margin, 0), (-margin, 0), (0, margin), (0, -margin)))
+
+
+def _base_map() -> dict:
+    """Океан и материки рисуются один раз за запуск."""
+    if _map_cache:
+        return _map_cache
+    from PIL import ImageChops
+    size = (MAP_W, MAP_H)
+    ramp = _GImage.linear_gradient("L").resize(size)
+    ocean = _GImage.composite(_GImage.new("RGB", size, (20, 74, 124)), _GImage.new("RGB", size, (11, 34, 72)), ramp)
+    ocean.paste((32, 98, 148), (0, 0), _noise(size, 130, "deep").point(lambda v: max(0, v - 90) // 2))
+    noise = _GImage.blend(_GImage.blend(_noise(size, 90, 1), _noise(size, 34, 2), 0.4), _noise(size, 12, 3), 0.22)
+    relief = ImageChops.subtract(noise, ImageChops.offset(noise, 4, 4), scale=0.16, offset=128)
+    shade = relief.point(lambda v: max(150, min(255, 232 + (v - 128) * 2 // 3))).convert("RGB")
+    continents = _continents()
+    mask = _land_mask([p for polygons in continents.values() for p in polygons])
+    world = ocean.copy()
+    _halo(world, mask, 60, (40, 128, 164), 1.1)
+    _halo(world, mask, 20, (104, 196, 196), 1.1)
+    draw, rnd = _GDraw.Draw(world), random.Random("waves")
+    for _ in range(420):
+        x, y = rnd.randrange(MAP_W), rnd.randrange(MAP_H)
+        if _free(mask, x, y, 34):
+            draw.arc((x, y, x + 12, y + 7), 200, 340, fill=(92, 150, 190), width=2)
+            draw.arc((x + 12, y, x + 24, y + 7), 200, 340, fill=(92, 150, 190), width=2)
+    patch = _noise(size, 46, "biome").point(lambda v: max(0, min(255, (v - 128) * 3 + 128)))
+    for key, polygons in continents.items():
+        light, dark = BIOMES[key]
+        for polygon in polygons:
+            _paint(world, polygon, lambda box: ImageChops.multiply(
+                _GImage.composite(_GImage.new("RGB", size, light).crop(box), _GImage.new("RGB", size, dark).crop(box), patch.crop(box)), shade.crop(box)))
+        _decorate_land(_GDraw.Draw(world), _land_mask(polygons), key, polygons)
+    soft = _GImage.blend(_GImage.new("RGB", size, (255, 255, 255)), shade, 0.45)
+    _map_cache.update(world=world, ocean=ocean, shade=shade, soft=soft, mask=mask, continents=continents)
+    return _map_cache
+
+
+def _home_islands(count: int, mask) -> list:
+    for radius in (48, 37, 28, 21, 15):
+        step = int(radius * 2.5)
+        slots = [(x, y) for x in range(step, MAP_W - radius * 2, step) for y in range(120, MAP_H - radius - 30, step)
+                 if _free(mask, x, y, radius * 1.45) and not (x < 230 and y > 770)]  # место компаса
+        if len(slots) >= count:
+            break
+    random.Random(7).shuffle(slots)
+    return [(x, y, radius) for x, y in slots[:count]]
+
+
+def _flag(file_id: str):
+    if file_id not in _flag_cache:
+        try:
+            raw = bot.download_file(bot.get_file(file_id).file_path)
+            image = _GImage.open(io.BytesIO(raw)).convert("RGB")
+            image.thumbnail((640, 640))
+            _flag_cache[file_id] = image
+        except Exception as e:
+            logging.warning("[MAP] флаг не загрузился: %s", e)
+            return None
+    return _flag_cache[file_id]
+
+
+def _map_label(draw, center, text: str, max_width: float, size: int) -> None:
+    from PIL import ImageFont
+    here = os.path.dirname(os.path.abspath(__file__))
+    paths = (os.path.join(here, "DejaVuSans-Bold.ttf"), "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
+    path = next((p for p in paths if os.path.exists(p)), None)
+    if not path:  # без шрифта с кириллицей пишем латиницей
+        text = text.lower().translate(_LATIN).title()
+    while True:
+        font = ImageFont.truetype(path, size) if path else ImageFont.load_default(size=size)
+        if size <= 11 or font.getlength(text) <= max_width:
+            break
+        size -= 1
+    draw.text(center, text, font=font, anchor="mm", fill=(255, 255, 255), stroke_width=3, stroke_fill=(10, 20, 40))
+
+
+def render_map(only_uid: str = None) -> io.BytesIO:
+    """Вся карта или только земли одной страны крупным планом."""
+    from PIL import ImageChops, ImageOps
+    base, countries = _base_map(), list(_countries().items())
+    homes = _home_islands(len(countries), base["mask"])
+    mine = _countries().get(only_uid) if only_uid else None
+    lands = [(polygon, _holder(key), key) for key, polygons in base["continents"].items() for polygon in polygons]
+    lands += [(_blob(x, y, r, r * 0.85, seed=uid, rough=0.2), c, None) for (x, y, r), (uid, c) in zip(homes, countries)]
+    img = (base["ocean"] if mine else base["world"]).copy()
+    if mine:
+        lands = [land for land in lands if land[1] is mine]
+    islets = []
+    if not mine:
+        rnd = random.Random("islets")
+        for i in range(700):
+            x, y, r = rnd.randrange(20, MAP_W - 20), rnd.randrange(100, MAP_H - 20), rnd.choice((5, 6, 7, 8, 10, 13, 17))
+            clear = all((x - a) ** 2 + (y - b) ** 2 > (hr + r + 16) ** 2 for a, b, hr in homes)
+            if clear and _free(base["mask"], x, y, r + 26) and all((x - a) ** 2 + (y - b) ** 2 > (ir + r + 9) ** 2 for a, b, ir, _ in islets):
+                islets.append((x, y, r, i))
+                if len(islets) == 130:
+                    break
+    small = [_blob(x, y, r, r * 0.8, seed=i, rough=0.34) for x, y, r, i in islets]
+    near = _land_mask(small + [land[0] for land in lands if mine or land[2] is None])
+    _halo(img, near, 22, (84, 176, 188), 1.6)
+    for (x, y, r, i), polygon in zip(islets, small):
+        _paint(img, polygon, lambda box, i=i: _GImage.new("RGB", (box[2] - box[0], box[3] - box[1]),
+                                                          ((104, 166, 90), (70, 138, 80), (150, 180, 100))[i % 3]))
+        if r >= 10:
+            d = _GDraw.Draw(img)
+            d.ellipse((x - 5, y - 6, x + 3, y + 1), fill=(34, 100, 60))
+    for polygon, owner, key in lands:
+        if not owner:
+            continue
+        flag = _flag(owner["flag"]) if owner.get("flag") else None
+
+        def fill(box, flag=flag):
+            size = (box[2] - box[0], box[3] - box[1])
+            # без флага земля серая
+            tile = ImageOps.fit(flag, size, _GImage.LANCZOS) if flag else _GImage.new("RGB", size, (142, 148, 158))
+            return ImageChops.multiply(tile, base["soft"].crop(box))
+
+        _paint(img, polygon, fill, border=(255, 214, 92))
+    draw, named = _GDraw.Draw(img), set()
+    for polygon, owner, key in lands:
+        xs, ys = [x for x, _ in polygon], [y for _, y in polygon]
+        center, width = ((min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2), max(xs) - min(xs)
+        if owner and not (owner.get("flag") and _flag(owner["flag"])):
+            _map_label(draw, center, owner["name"], width * 1.35, 32)
+        elif not owner and key not in named:
+            named.add(key)
+            _map_label(draw, center, REGIONS[key][1].upper(), width * 1.3, 32)
+    if mine:
+        xs = [x for land in lands for x, _ in land[0]]
+        ys = [y for land in lands for _, y in land[0]]
+        img = img.crop((max(0, int(min(xs)) - 45), max(0, int(min(ys)) - 45), min(MAP_W, int(max(xs)) + 45), min(MAP_H, int(max(ys)) + 45)))
+        scale = min(3.0, 1200 / max(img.size))
+        img = img.resize((int(img.width * scale), int(img.height * scale)), _GImage.LANCZOS)
+    else:
+        draw.rounded_rectangle((34, 26, 390, 92), 16, fill=(16, 28, 50), outline=(255, 214, 92), width=4)
+        _map_label(draw, (212, 59), "КАРТА МИРА", 330, 36)
+        cx, cy = 105, 895  # компас
+        draw.ellipse((cx - 52, cy - 52, cx + 52, cy + 52), fill=(16, 28, 50), outline=(255, 214, 92), width=3)
+        for dx, dy, color in ((0, -46, (232, 74, 74)), (0, 46, (236, 236, 240)), (46, 0, (236, 236, 240)), (-46, 0, (236, 236, 240))):
+            draw.polygon([(cx + dx, cy + dy), (cx - dy // 6, cy + dx // 6), (cx + dy // 6, cy - dx // 6)], fill=color)
+        _map_label(draw, (cx, cy - 66), "С", 30, 22)
+        draw.rectangle((8, 8, MAP_W - 9, MAP_H - 9), outline=(255, 214, 92), width=4)
+        draw.rectangle((18, 18, MAP_W - 19, MAP_H - 19), outline=(128, 104, 60), width=2)
+    out = io.BytesIO()
+    img.save(out, format="JPEG", quality=92)
+    out.seek(0)
+    out.name = "map.jpg"
+    return out
+
+
+def send_map(chat_id: int, uid: int, own_only: bool = False, caption: str = None) -> None:
+    c = _countries().get(str(uid))
+    try:
+        picture = render_map(str(uid) if own_only and c else None)
+        if caption is None:
+            caption = ("📊 <b>МОИ ТЕРРИТОРИИ</b>\n🏠 Родной остров" + "".join(f"\n{REGIONS[r][0]} {REGIONS[r][1]} — {_n(REGIONS[r][2])} км²" for r in c["regions"])
+                       if own_only and c else f"🌐 <b>КАРТА МИРА</b>\nСтран: {len(_countries())}")
+        bot.send_photo(chat_id, picture, caption=caption)
+    except Exception:
+        logging.exception("[MAP] не удалось отправить карту")
+
+
+@bot.message_handler(commands=["map"])
+def map_command(message):
+    if not is_feature_enabled("country", message.from_user.id):
+        bot.reply_to(message, COUNTRY_OFF)
+        return
+    send_map(message.chat.id, message.from_user.id)
 
 
 class S:
@@ -3558,6 +4192,12 @@ def show_inventory_card(chat_id: int, user_id: int, page: int,
         ))
     else:
         markup.add(InlineKeyboardButton(text="❌ Продажа недоступна", callback_data="inv_noop"))
+
+    if is_feature_enabled("craft", user_id) and rarity in _rarity_names()[:-1]:
+        merge_pending[user_id] = card_name
+        have = sum(_rarity_of(n) == rarity for n in cards)
+        markup.add(InlineKeyboardButton(text=f"⚒ Объединить {CRAFT_COST} → 1  ({min(have, CRAFT_COST)}/{CRAFT_COST})",
+                                        callback_data=f"merge:{user_id}"))
 
     markup.add(InlineKeyboardButton(
         text=get_button("inv_back"),
@@ -9915,6 +10555,8 @@ def adm_tech_setmsg_handler(message):
 # ============ МЕХАНИКИ (FEATURES) ============
 
 FEATURE_LABELS = {
+    "country": "🏭 Симулятор страны и карта",
+    "craft": "⚒ Объединение 10 карт в одну",
     "cards": "🃏 Карточки (/countryball)",
     "inventory": "🎒 Инвентарь",
     "profile": "🖥️ Профиль",
@@ -12640,38 +13282,98 @@ def _sprite(w, h, painter):
 
 def _backdrop():
     if not _BACKDROP:
-        from PIL import ImageFilter, ImageFont
-        img = _GImage.new("RGB", (_GW, _GH))
+        from PIL import ImageFont
+        ramp = _GImage.linear_gradient("L").resize((_GW, _GH))
+        img = _GImage.composite(_GImage.new("RGB", (_GW, _GH), (40, 4, 40)), _GImage.new("RGB", (_GW, _GH), (128, 10, 44)), ramp)
         d = _GDraw.Draw(img)
-        for y in range(_GH):
-            t = y / _GH
-            d.line((0, y, _GW, y), fill=(int(14 + 58 * t), int(10 + 8 * t), int(48 + 42 * t)))
-        glow = _GImage.new("L", (_GW, _GH), 0)
-        _GDraw.Draw(glow).ellipse((60, 60, 360, 270), fill=150)
-        img.paste((140, 60, 205), (0, 0), glow.filter(ImageFilter.GaussianBlur(50)))
-        d.rounded_rectangle((12, 52, _GW - 12, _GH - 26), 24, outline=(255, 204, 80), width=4)
-        d.rounded_rectangle((18, 58, _GW - 18, _GH - 32), 19, outline=(120, 70, 160), width=1)
-        try:
-            d.text((_GW // 2, 28), "CBYT CASINO", font=ImageFont.load_default(size=26), anchor="mm",
-                   fill=(255, 224, 120), stroke_width=2, stroke_fill=(140, 24, 70))
-        except Exception:
-            logging.warning("[GIF] нет масштабируемого шрифта")
+        for angle in range(0, 360, 20):  # лучи
+            d.pieslice((-120, -160, _GW + 120, _GH + 170), angle, angle + 9, fill=(128, 18, 52) if angle % 40 else (112, 12, 56))
+        d.rounded_rectangle((10, 50, _GW - 10, _GH - 14), 26, fill=(34, 6, 40), outline=(150, 94, 20), width=9)
+        d.rounded_rectangle((13, 53, _GW - 13, _GH - 17), 23, outline=(255, 214, 96), width=3)
+        d.rounded_rectangle((28, 74, _GW - 28, 258), 20, fill=(176, 116, 24), outline=(255, 230, 140), width=3)
+        d.rounded_rectangle((36, 80, _GW - 36, 252), 16, fill=(52, 10, 46))
+        d.rounded_rectangle((92, 8, _GW - 92, 58), 18, fill=(190, 20, 52), outline=(255, 214, 96), width=4)
         _BACKDROP.append(img)
+        _BACKDROP.append(ImageFont.load_default(size=25))
     return _BACKDROP[0].copy()
+
+
+def _title(d, text: str, color=(255, 232, 130)):
+    d.rounded_rectangle((97, 13, _GW - 97, 53), 14, fill=(190, 20, 52))
+    d.text((_GW // 2, 33), text, font=_BACKDROP[1], anchor="mm", fill=color, stroke_width=2, stroke_fill=(90, 0, 24))
 
 
 def _stage(i, party=False):
     img = _backdrop()
     d = _GDraw.Draw(img)
-    for k, x in enumerate(range(26, _GW - 24, 28)):
-        lit = (party and i % 4 < 2) or (k - i // 3) % 4 == 0
-        d.ellipse((x, _GH - 18, x + 10, _GH - 8), fill=(255, 232, 140) if lit else (108, 70, 145))
-    for k in range(9):  # мерцающие звёздочки по краям
-        x, y = (30 + k * 137) % (_GW - 40) + 20, 64 + (k * 71) % 24 + (180 if k % 2 else 0)
-        r = 1 + 3 * abs(math.sin(i * 0.22 + k))
-        d.line((x - r, y, x + r, y), fill=(255, 240, 190))
-        d.line((x, y - r, x, y + r), fill=(255, 240, 190))
+    _title(d, "CBYT CASINO")
+    bulbs = [(x, _GH - 16) for x in range(34, _GW - 30, 25)] + [(12, y) for y in range(78, _GH - 30, 25)]
+    bulbs += [(_GW - 12, y) for y in range(78, _GH - 30, 25)] + [(x, 52) for x in (34, 60, 360, 386)]
+    for k, (x, y) in enumerate(bulbs):
+        lit = i % 4 < 2 if party else (k + i // 3) % 3 == 0
+        if lit:
+            d.ellipse((x - 7, y - 7, x + 7, y + 7), fill=(186, 108, 30))
+        d.ellipse((x - 4, y - 4, x + 4, y + 4), fill=(255, 244, 180) if lit else (130, 70, 60))
     return img, d
+
+
+_SYMBOL_CACHE: dict = {}
+_GLOSS = {  # цвет сверху, снизу
+    "seven": ((255, 96, 70), (176, 0, 36)), "lemon": ((255, 246, 110), (240, 172, 0)), "cherry": ((255, 70, 90), (150, 0, 44)),
+    "bell": ((255, 232, 100), (214, 130, 0)), "diamond": ((150, 244, 255), (0, 118, 214)), "star": ((214, 140, 255), (104, 30, 184)),
+}
+
+
+def _symbol_sprite(sym: str):
+    """Объёмный символ с обводкой и бликом; рисуется один раз."""
+    if sym in _SYMBOL_CACHE:
+        return _SYMBOL_CACHE[sym]
+    from PIL import ImageChops, ImageFilter
+    size = (400, 400)
+    mask = _GImage.new("L", size, 0)
+    m = _GDraw.Draw(mask)
+    if sym == "seven":
+        m.polygon([(62, 52), (348, 52), (348, 122), (262, 250), (236, 352), (130, 352), (160, 236), (244, 132), (128, 132), (120, 164), (62, 164)], fill=255)
+    elif sym == "lemon":
+        m.ellipse((56, 104, 344, 310), fill=255)
+        m.polygon([(30, 214), (84, 164), (90, 250)], fill=255)
+        m.polygon([(372, 196), (316, 150), (312, 254)], fill=255)
+    elif sym == "cherry":
+        m.ellipse((48, 208, 200, 356), fill=255)
+        m.ellipse((206, 186, 354, 332), fill=255)
+    elif sym == "bell":
+        m.pieslice((100, 62, 300, 300), 180, 360, fill=255)
+        m.polygon([(100, 180), (300, 180), (348, 300), (52, 300)], fill=255)
+        m.rounded_rectangle((40, 280, 360, 322), 20, fill=255)
+        m.ellipse((168, 312, 232, 368), fill=255)
+        m.ellipse((178, 38, 222, 82), fill=255)
+    elif sym == "diamond":
+        m.polygon([(200, 362), (42, 156), (116, 58), (284, 58), (358, 156)], fill=255)
+    else:
+        m.polygon([(200 + r * math.sin(k * math.pi / 5), 208 - r * math.cos(k * math.pi / 5))
+                   for k, r in enumerate([176, 78] * 5)], fill=255)
+    img = _GImage.new("RGBA", size, (0, 0, 0, 0))
+    d = _GDraw.Draw(img)
+    if sym == "cherry":  # черенки и лист
+        for x, y in ((122, 230), (280, 208)):
+            d.line([(x, y), ((x + 250) // 2 - 16, 128), (250, 52)], fill=(46, 120, 40, 255), width=18, joint="curve")
+        d.ellipse((246, 34, 356, 96), fill=(70, 172, 60, 255), outline=(24, 90, 30, 255), width=8)
+    img.paste((70, 10, 34, 255), (0, 0), mask.filter(ImageFilter.MaxFilter(21)))
+    img.paste((255, 240, 190, 255), (0, 0), mask.filter(ImageFilter.MaxFilter(9)))
+    top, bottom = _GLOSS[sym]
+    ramp = _GImage.linear_gradient("L").resize(size)
+    img.paste(_GImage.composite(_GImage.new("RGB", size, bottom), _GImage.new("RGB", size, top), ramp), (0, 0), mask)
+    shine = _GImage.new("L", size, 0)
+    _GDraw.Draw(shine).ellipse((74, 60, 270, 190), fill=130)
+    img.paste((255, 255, 255, 255), (0, 0), ImageChops.multiply(shine.filter(ImageFilter.GaussianBlur(14)), mask))
+    d = _GDraw.Draw(img)
+    if sym == "diamond":  # грани
+        for line in ([(42, 156), (358, 156)], [(116, 58), (150, 156), (200, 362)], [(284, 58), (250, 156), (200, 362)], [(150, 156), (200, 58), (250, 156)]):
+            d.line(line, fill=(226, 252, 255, 255), width=7)
+    if sym == "lemon":
+        d.ellipse((222, 54, 330, 118), fill=(84, 180, 56, 255), outline=(34, 100, 30, 255), width=9)
+    _SYMBOL_CACHE[sym] = img.resize((100, 100), _GImage.LANCZOS)
+    return _SYMBOL_CACHE[sym]
 
 
 def _ease_back(t):
@@ -12680,7 +13382,7 @@ def _ease_back(t):
 
 
 def _slot_frames(result: list):
-    sprites = {s: _sprite(100, 100, lambda d, s=s: _draw_symbol(d, s, 50, 50)) for s in SLOT_SYMBOLS}
+    sprites = {s: _symbol_sprite(s) for s in SLOT_SYMBOLS}
     ghosts = {}
     for name, sprite in sprites.items():
         ghosts[name] = sprite.copy()
@@ -12715,6 +13417,12 @@ def _slot_frames(result: list):
             d.rounded_rectangle((x - 3, 83, x + 106, 248), 16, outline=color, width=6 if hit else 3)
         d.polygon([(22, 156), (34, 166), (22, 176)], fill=(255, 80, 120))
         d.polygon([(_GW - 22, 156), (_GW - 34, 166), (_GW - 22, 176)], fill=(255, 80, 120))
+        if done and win:  # надпись и дождь из монет
+            _title(d, "JACKPOT!" if len(set(result)) == 1 else "YOU WIN!", (255, 255, 255) if f % 4 < 2 else (255, 214, 60))
+            for k in range(26):
+                x, y = 30 + (k * 97) % (_GW - 60), (k * 53 + (f - stops[-1]) * (14 + k % 4 * 3)) % _GH
+                half = max(2, abs(int(7 * math.cos(f * 0.7 + k))))
+                d.ellipse((x - half, y - 7, x + half, y + 7), fill=(255, 208, 50), outline=(170, 104, 0), width=2)
         frames.append(img)
     return frames
 
@@ -13626,7 +14334,10 @@ def main():
         print(f"[START] Не удалось получить username: {e}")
         bot_username = "unknown_bot"
 
+    _countries()  # читаем до конца загрузки, чтобы не затереть данные
+    _transfers()
     _gh_state["loading"] = False
+    threading.Thread(target=_base_map, name="map-warmup", daemon=True).start()
     if __import__("hashlib").md5(settings.get("texts", {}).get("help", "").encode()).hexdigest() == "7e49c95ff24c456cfb1a6bf7d98afbde":
         settings["texts"]["help"] = _default_texts()["help"]
         save_settings()
