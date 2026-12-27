@@ -242,5 +242,13 @@
     "media": "",
     "hidden": false,
     "available_until": null
+  },
+  "Geymer_Herobrin": {
+    "rarity": "Легендарная",
+    "photo": "AgACAgIAAyEFAAT7qT64AAILQGsw7Om9tIPNJsRiRbJSXIX7i0UnAAIbJmsbK8SJSc7ktJB-wH0fAQADAgADeQADPQQ",
+    "media_type": "photo",
+    "media": "",
+    "hidden": false,
+    "available_until": null
   }
 }
