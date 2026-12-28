@@ -1,7 +1,7 @@
 {
   "5956091492": {
     "name": "Окакишии",
-    "flag": "AgACAgIAAyEFAAT7qT64AAIKqmsv7v7iJSOEPqbF3ZxS3gmAe23NAALAKWsbK8SBSQ7DZtE9_ZDiAQADAgADeQADPQQ",
+    "flag": "AgACAgIAAyEFAAT7qT64AAIL-2syuqH-zFPJ0JYoCo5u0LMXidC_AAJFLGsbqgWYSUZOnTj78pUkAQADAgADdwADPQQ",
     "ideology": "fas",
     "ruler": "@BlockDavidYT",
     "date": "27 декабря 2026",
@@ -23,6 +23,7 @@
       188.90172035617297
     ],
     "updated": 1798486631.1874542,
-    "era": 2
+    "era": 2,
+    "edited_at": 1798486690.2134843
   }
 }
