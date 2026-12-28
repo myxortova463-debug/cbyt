@@ -5,8 +5,8 @@
     "ideology": "fas",
     "ruler": "@BlockDavidYT",
     "date": "27 декабря 2026",
-    "coins": 1639,
-    "resources": 363,
+    "coins": 639,
+    "resources": 313,
     "pop": 15,
     "buildings": {
       "saw": 3,
@@ -15,16 +15,18 @@
     },
     "army": {
       "inf": 5,
-      "veh": 1
+      "veh": 1,
+      "navy": 1
     },
     "regions": [
-      "na-16"
+      "na-16",
+      "i39"
     ],
     "pending": [
-      19.03198295500594,
-      1.3543833416700177
+      21.27586068477946,
+      1.4875913211835567
     ],
-    "updated": 1798486942.08404,
+    "updated": 1798486967.7283568,
     "era": 2,
     "edited_at": 1798486690.2134843
   }
