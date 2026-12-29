@@ -153,7 +153,7 @@ DEFAULT_RARITIES = {
 
 # ============ МЕХАНИКИ (FEATURES) ============
 DEFAULT_FEATURES = {
-    "country": True, "craft": True,
+    "country": True, "craft": True, "war": True, "rulers": True, "spy": True, "city": True, "trade": True, "alliance": True,
     "cards": True, "inventory": True, "profile": True, "top": True,
     "bonus": True, "vip": True, "upgrade": True, "trade": True, "promo": True,
     "movement": True, "whitelist": True, "tech_mode": True, "events": True, "reports": True,
@@ -1630,7 +1630,7 @@ def title_callback(call):
 
 
 # ============ БЭКАП И МУЛЬТИАККАУНТЫ ============
-BACKUP_FILES = ("countries admins auctions block_history blocked_users bonus bot_settings cards chat_activity daily_rewards features "
+BACKUP_FILES = ("alliances countries admins auctions block_history blocked_users bonus bot_settings cards chat_activity daily_rewards features "
                 "game_sessions player_names promo_codes reports tech_mode transfers upgrade_costs user_cards user_coins "
                 "user_cooldowns user_exp user_history user_upgrades vip vip_promos whitelist winter_event youtuber_users").split()
 _transfer_log = None
@@ -1741,6 +1741,7 @@ def _mainland(rid: str) -> str:
 def _free_transport(c: dict):
     for kind in ("air", "heli", "navy"):
         busy = sum(1 for a in c.get("attacks", []) if len(a) > 4 and a[4] == kind)
+        busy += len(c.get("convoys", [])) if kind == "navy" else 0
         if c["army"].get(kind, 0) > busy:
             return kind
     return None
@@ -1761,7 +1762,8 @@ COUNTRY_GUIDE = ("📖 <b>ГАЙД ПО ИГРЕ</b>\n\n1. Основание с
                  "4. 🗺️ Отправляй армию на регионы: захват идёт 3 минуты, микроостров берётся сразу. Пока армия занята, свободной силой можно атаковать другой регион. За море нужен свободный корабль, самолёт или вертолёт.\n"
                  "5. 🏛️ Идеология меняет доход, производство и армию: /ideology\n"
                  "6. 🌐 Карта мира: /map\n"
-                 "7. 🧬 Эволюция открывает по одной новой постройке и технике.")
+                 "7. 🧬 Эволюция открывает по одной новой постройке и технике.\n"
+                 "8. 👑 События и наследники, ⚔️ войны и 🕵️ шпионаж: кнопки на панели страны.")
 _country_cache = None
 _country_lock = threading.Lock()
 
@@ -1779,9 +1781,12 @@ def _n(value) -> str:
 
 def _rates(c: dict):
     _, _, income, production, _, _ = IDEOLOGIES[c["ideology"]]
-    coins = 5 + sum(BUILDINGS[k][4] * v for k, v in c["buildings"].items())
+    trait = _trait(c)
+    coins = 5 + max(0, c["pop"] - 5) // 2 + sum(BUILDINGS[k][4] * v for k, v in c["buildings"].items())
     resources = sum(BUILDINGS[k][5] * v for k, v in c["buildings"].items())
-    return coins * (100 + income) / 100, resources * (100 + production) / 100
+    if c.get("sanction", 0) > time.time():
+        coins *= 0.7
+    return coins * (100 + income + trait[1] + _city_bonus(c)) / 100 * _happiness(c) / 100, resources * (100 + production + trait[2]) / 100
 
 
 def _accrue(c: dict) -> None:
@@ -1794,7 +1799,7 @@ def _accrue(c: dict) -> None:
 
 
 def _power(c: dict) -> int:
-    return round(sum(UNITS[k][4] * v for k, v in c["army"].items()) * (100 + IDEOLOGIES[c["ideology"]][4]) / 100)
+    return round(sum(UNITS[k][4] * v for k, v in c["army"].items()) * (100 + IDEOLOGIES[c["ideology"]][4] + _trait(c)[3]) / 100)
 
 
 def _land_of(rid: str) -> str:
@@ -1884,6 +1889,8 @@ def _attack_loop() -> None:
                         done.append((uid, c, attack))
                 if done:
                     _save("countries.json", _countries())
+            _war_tick()
+            _world_tick()
             for uid, c, attack in done:
                 bot.send_message(attack[3], f"✅ <b>{escape_html(c['name'])}</b> захватывает: {_region_name(attack[0])}!",
                                  reply_markup=_ct_kb(int(uid), [[("🌐 Карта мира", "worldmap")]]))
@@ -2012,8 +2019,8 @@ def _country_screen(uid: int, view: str):
     production = 1 + sum(v for k, v in c["buildings"].items() if k != "house")
     text = (f"🏭 Название: <b>{escape_html(c['name'])}</b>\n👑 Правитель: {escape_html(c['ruler'])}\n🏛️ Идеология: {icon} {ideology}\n"
             f"📅 Основана: {c['date']}\n{ERAS[c.get('era', 0)][0]}\n\n💰 Монеты: <b>{_n(c['coins'])}</b>\n🔨 Ресурсы: <b>{_n(c['resources'])}</b>\n💪 Армия: {_n(sum(c['army'].values()))}\n\n"
-            f"👥 Жители: {_n(c['pop'])}\n😊 Счастье: {100 + happiness}%\n🏠 Производства: {production}\n\n💰 Доход в час: {_n(coins_h)} монет, {_n(resources_h)} ресурсов")
-    return text, _ct_kb(uid, [[("🏗️ Построить", "build")], [("💰 Собрать доход", "collect")], [("⚔️ Армия", "army")], [("🗺️ Территории", "land")], [("🧬 Эволюция", "era")], [("✏️ Изменить страну", "edit")], [("🌐 Карта мира", "worldmap")]])
+            f"👥 Жители: {_n(c['pop'])}\n😊 Счастье: {_happiness(c)}%\n🏠 Производства: {production}\n\n💰 Доход в час: {_n(coins_h)} монет, {_n(resources_h)} ресурсов")
+    return text, _ct_kb(uid, [[("🏗️ Построить", "build")], [("💰 Собрать доход", "collect")], [("⚔️ Армия", "army")], [("🗺️ Территории", "land")], [("🧬 Эволюция", "era")], [("👑 Правитель", "crown"), ("⚔️ Война", "war")], [("🕵️ Шпионаж", "spy"), ("🤝 Альянс", "ally")], [("🏙 Столица", "city"), ("🚢 Торговля", "trade")], [("✏️ Изменить страну", "edit")], [("🌐 Карта мира", "worldmap")]])
 
 
 @bot.message_handler(commands=["country"])
@@ -2164,6 +2171,12 @@ def country_callback(call):
             bot.answer_callback_query(call.id)
             bot.send_message(chat_id, COUNTRY_CREATE + "\n\n✍️ Напиши название:")
         return
+    if action.split("_")[0] in ("city", "cp", "cc", "cx", "trade", "tp", "ts", "ally", "an", "aj", "aq", "ad", "aw", "as", "at", "ap"):
+        _more_menus(call, c, action)
+        return
+    if action in ("crown", "war", "spy") or action[:3] in ("ch_", "wr_", "sp_", "rc_", "sb_"):
+        _feature_menus(call, c, action)
+        return
     if action in ("pick", "edit", "rn", "rf") or action.startswith("z_"):
         _country_menus(call, c, action)
         return
@@ -2234,6 +2247,655 @@ def country_callback(call):
             logging.warning("[COUNTRY] не удалось обновить экран: %s", e)
     if captured:
         send_map(chat_id, uid, caption=f"🗺️ <b>Карта изменилась!</b> {escape_html(c['name'])} захватывает: {captured}")
+
+
+# ============ ПРАВИТЕЛИ, ШПИОНАЖ, ВОЙНЫ ============
+TRAITS = (("Мудрый", 10, 0, 0, 0), ("Воинственный", 0, 0, 15, 0), ("Щедрый", -5, 0, 0, 10),
+          ("Скупой", 20, 0, 0, -10), ("Строитель", 0, 20, 0, 0))  # доход, производство, армия, счастье
+# событие и два выбора: (подпись, монеты, ресурсы, счастье, жители)
+EVENTS = (("🌾 Неурожай", ("Раздать зерно", -800, 0, 10, 0), ("Пусть справляются", 0, 0, -15, -2)),
+          ("🔥 Бунт в столице", ("Снизить налоги", -1000, 0, 10, 0), ("Подавить силой", 0, 0, -10, -3)),
+          ("🧳 Купцы просят льготы", ("Разрешить", -300, 120, 0, 0), ("Отказать", 400, 0, -5, 0)),
+          ("💰 Найден клад", ("Забрать в казну", 1000, 0, 0, 0), ("Раздать народу", 0, 0, 12, 3)),
+          ("🤒 Эпидемия", ("Лечить людей", -900, 0, 5, 0), ("Закрыть города", 0, 0, -6, -3)),
+          ("🎉 Праздник урожая", ("Устроить пир", -500, 0, 15, 2), ("Не до гуляний", 0, 50, -3, 0)))
+EVENT_PERIOD, SPY_COOLDOWN, WAR_ROUND, WAR_ROUNDS, TRUCE = 6 * 3600, 3600, 120, 5, 86400
+
+
+def _dynasty(c: dict) -> dict:
+    if not c.get("dynasty"):
+        c["dynasty"] = {"n": 1, "trait": random.randrange(len(TRAITS)), "born": time.time(), "age": random.randint(18, 30),
+                        "life": random.randint(60, 85), "event": random.randrange(len(EVENTS)), "next": 0}
+    return c["dynasty"]
+
+
+def _trait(c: dict):
+    return TRAITS[_dynasty(c)["trait"]]
+
+
+def _happiness(c: dict) -> int:
+    return max(50, min(130, 100 + IDEOLOGIES[c["ideology"]][5] + _trait(c)[4] + c.get("happy", 0)))
+
+
+def _show(call, text: str, kb) -> None:
+    try:
+        if call.message.content_type == "photo":
+            bot.edit_message_caption(text, chat_id=call.message.chat.id, message_id=call.message.message_id, reply_markup=kb)
+        else:
+            safe_edit_text(call.message.chat.id, call.message.message_id, text, kb)
+    except Exception as e:
+        logging.warning("[COUNTRY] экран: %s", e)
+
+
+def _crown_screen(uid: int, c: dict):
+    d, news = _dynasty(c), ""
+    age = d["age"] + int((time.time() - d["born"]) // 86400) * 5  # сутки = 5 лет
+    if age >= d["life"]:
+        number = d["n"] + 1
+        c.pop("dynasty")
+        d = _dynasty(c)
+        d["n"], d["age"] = number, random.randint(18, 24)
+        news, age = "🕯 Старый правитель умер, трон занял наследник.\n\n", d["age"]
+    name, income, production, army, happy = _trait(c)
+    bonus = ", ".join(f"{t} {v:+}%" for t, v in (("доход", income), ("производство", production), ("армия", army), ("счастье", happy)) if v)
+    text = (f"{news}👑 <b>{escape_html(c['ruler'])}</b>, {d['n']}-й в династии\n🎂 Возраст: {age}\n"
+            f"🎭 Характер: {name} ({bonus})\n😊 Счастье: {_happiness(c)}%  👥 Жители: {c['pop']}")
+    rows = []
+    if time.time() >= d["next"]:
+        title, *choices = EVENTS[d["event"]]
+        text += f"\n\n📜 <b>{title}</b>\nЧто решишь?"
+        for i, (label, coins, resources, mood, people) in enumerate(choices):
+            effects = " ".join(f"{e}{v:+}" for e, v in (("💰", coins), ("📦", resources), ("😊", mood), ("👥", people)) if v)
+            text += f"\n• {label}: {effects}"
+            rows.append([(label, f"ch_{i}")])
+    else:
+        text += f"\n\n📜 Следующее событие через {int((d['next'] - time.time()) // 3600) + 1} ч."
+    return text, _ct_kb(uid, rows + [[("🔙 Назад", "main")]])
+
+
+def _enemy_of(uid: str):
+    for u, c in _countries().items():
+        war = c.get("war")
+        if war and uid in (u, war["foe"]):
+            return war["foe"] if u == uid else u
+    return None
+
+
+def _feature_menus(call, c: dict, action: str) -> None:
+    uid, chat_id = call.from_user.id, call.message.chat.id
+    key = "war" if action[:2] in ("wa", "wr") else "spy" if action[:2] in ("sp", "rc", "sb") else "rulers"
+    answer = lambda text=None: bot.answer_callback_query(call.id, text, show_alert=bool(text))
+    if not is_feature_enabled(key, uid):
+        answer("Эта механика сейчас выключена")
+        return
+    others = {u: o for u, o in _countries().items() if u != str(uid)}
+    if action == "crown" or action.startswith("ch_"):
+        note = None
+        with _country_lock:
+            _accrue(c)
+            d = _dynasty(c)
+            if action.startswith("ch_") and time.time() >= d["next"]:
+                _, coins, resources, mood, people = EVENTS[d["event"]][1 + int(action[3:])]
+                if c["coins"] + coins < 0:
+                    note = "В казне не хватает монет"
+                else:
+                    c["coins"] += coins
+                    c["resources"] += resources
+                    c["happy"] = max(-40, min(30, c.get("happy", 0) + mood))
+                    c["pop"] = max(1, c["pop"] + people)
+                    d["next"], d["event"] = time.time() + EVENT_PERIOD, random.randrange(len(EVENTS))
+                    note = "Решение принято"
+            text, kb = _crown_screen(uid, c)
+            _save("countries.json", _countries())
+        answer(note)
+        _show(call, text, kb)
+    elif action == "spy":
+        answer()
+        rows = [[(f"🎯 {o['name']}", f"sp_{u}")] for u, o in list(others.items())[:20]]
+        bot.send_message(chat_id, "🕵️ <b>ШПИОНАЖ</b>\nВыбери цель:" if rows else "Других стран пока нет.", reply_markup=_ct_kb(uid, rows))
+    elif action.startswith("sp_"):
+        answer()
+        _show(call, "🕵️ Что должен сделать агент?\nПровал грозит поимкой.",
+              _ct_kb(uid, [[("🔍 Разведка · 300 монет", f"rc_{action[3:]}")], [("💣 Саботаж · 1500 монет", f"sb_{action[3:]}")]]))
+    elif action[:3] in ("rc_", "sb_"):
+        recon, target = action.startswith("rc_"), others.get(action[3:])
+        price, caught = 300 if recon else 1500, False
+        with _country_lock:
+            if not target:
+                note = "Цель не найдена"
+            elif c.get("spy_at", 0) + SPY_COOLDOWN > time.time():
+                note = f"Агент отдыхает ещё {int((c['spy_at'] + SPY_COOLDOWN - time.time()) // 60) + 1} мин"
+            elif c["coins"] < price:
+                note = "Не хватает монет в казне"
+            else:
+                _accrue(c)
+                _accrue(target)
+                c["coins"] -= price
+                c["spy_at"] = time.time()
+                built = [k for k, v in target["buildings"].items() if v > 0]
+                if random.random() < (0.8 if recon else 0.5) and (recon or built):
+                    if recon:
+                        note = f"{target['name']}: сила {_power(target)}, монет {_n(target['coins'])}, ресурсов {_n(target['resources'])}, построек {sum(target['buildings'].values())}"
+                    else:
+                        victim = random.choice(built)
+                        target["buildings"][victim] -= 1
+                        if _unplaced(target, victim) < 0:
+                            target["city"].pop(next(k for k, v in target["city"].items() if v == victim))
+                        note = f"Саботаж удался: у «{target['name']}» разрушена постройка {BUILDINGS[victim][1]}"
+                else:
+                    caught = True
+                    c["happy"] = max(-40, c.get("happy", 0) - 5)
+                    note = "Агента поймали!"
+                _save("countries.json", _countries())
+        answer(note[:200])
+        if caught:
+            bot.send_message(chat_id, f"🚨 Контрразведка «{escape_html(target['name'])}» поймала шпиона из «{escape_html(c['name'])}»!")
+    elif action == "war":
+        enemy = _enemy_of(str(uid))
+        if enemy:
+            answer(f"Уже идёт война с «{_countries()[enemy]['name']}»")
+            return
+        answer()
+        rows = [[(f"⚔️ {o['name']}", f"wr_{u}")] for u, o in others.items() if c.get("truce", {}).get(u, 0) < time.time()][:20]
+        bot.send_message(chat_id, f"⚔️ <b>ВОЙНА</b>\n{WAR_ROUNDS} раундов по 2 минуты, в каждом можно потерять регион и войска.\nКому объявить?" if rows
+                         else "Сейчас объявить войну некому.", reply_markup=_ct_kb(uid, rows))
+    else:
+        foe_id, foe = action[3:], others.get(action[3:])
+        with _country_lock:
+            if not foe or _enemy_of(str(uid)) or _enemy_of(foe_id) or c.get("truce", {}).get(foe_id, 0) > time.time():
+                problem = "Сейчас эту войну начать нельзя"
+            elif _alliance_of(str(uid)) and _alliance_of(str(uid)) == _alliance_of(foe_id):
+                problem = "Нельзя воевать с союзником"
+            elif not _power(c):
+                problem = "Сначала набери армию"
+            elif not {_mainland(r) for r in c["regions"]} & {_mainland(r) for r in foe["regions"]} and not _free_transport(c):
+                problem = "Враг за морем: нужен корабль, самолёт или вертолёт"
+            else:
+                problem = None
+                c["war"] = {"foe": foe_id, "round": 0, "score": [0, 0], "next": time.time() + WAR_ROUND, "chat": chat_id}
+                _save("countries.json", _countries())
+        answer(problem)
+        if not problem:
+            send_map(chat_id, uid, caption=f"⚔️ <b>{escape_html(c['name'])}</b> объявляет войну стране <b>{escape_html(foe['name'])}</b>!\nПервый бой через 2 минуты.")
+
+
+def _war_tick() -> None:
+    battles = []
+    with _country_lock:
+        for uid, a in _countries().items():
+            war = a.get("war")
+            if not war or war["next"] > time.time():
+                continue
+            d = _countries().get(war["foe"])
+            if not d:
+                a.pop("war")
+                continue
+            _accrue(a)
+            _accrue(d)
+            a_wins = _power(a) * random.uniform(0.7, 1.3) > _power(d) * random.uniform(0.7, 1.3) * 1.1
+            win, lose = (a, d) if a_wins else (d, a)
+            war["round"] += 1
+            war["score"][0 if a_wins else 1] += 1
+            war["next"] = time.time() + WAR_ROUND
+            text = f"⚔️ Раунд {war['round']}/{WAR_ROUNDS}: побеждает <b>{escape_html(win['name'])}</b>"
+            if len(lose["regions"]) > 1:  # последний регион не отнимается
+                shared = {_mainland(r) for r in win["regions"]}
+                rid = random.choice([r for r in lose["regions"] if _mainland(r) in shared] or lose["regions"])
+                _take(win, rid)
+                text += f"\n🚩 Захвачено: {_region_name(rid)}"
+            units = [k for k, v in lose["army"].items() if v > 0]
+            if units:
+                unit = random.choice(units)
+                lose["army"][unit] -= 1
+                text += f"\n💥 {escape_html(lose['name'])} теряет: {UNITS[unit][1]}"
+            if war["round"] >= WAR_ROUNDS or not _power(lose):
+                top, bottom = (a, d) if war["score"][0] > war["score"][1] else (d, a)
+                tribute = bottom["coins"] // 5
+                bottom["coins"] -= tribute
+                top["coins"] += tribute
+                a.setdefault("truce", {})[war["foe"]] = d.setdefault("truce", {})[uid] = time.time() + TRUCE
+                a.pop("war")
+                text += f"\n\n🕊 <b>МИР.</b> Победа за «{escape_html(top['name'])}», репарации: {_n(tribute)} монет. Перемирие на сутки."
+            battles.append((war["chat"], a, d, a_wins, war["round"], text))
+        if battles:
+            _save("countries.json", _countries())
+    for chat_id, a, d, a_wins, number, text in battles:
+        try:
+            bot.send_animation(chat_id, _battle_gif(a, d, a_wins, number), caption=text)
+        except Exception:
+            logging.exception("[WAR] не удалось отправить бой")
+
+
+def _battle_gif(a: dict, d: dict, a_wins: bool, number: int):
+    from PIL import ImageOps
+    tiles = []
+    for c in (a, d):
+        flag = _flag(c["flag"]) if c.get("flag") else None
+        tiles.append(ImageOps.fit(flag, (140, 96)) if flag else _GImage.new("RGB", (140, 96), (142, 148, 160)))
+    frames = []
+    for i in range(30):
+        img = _GImage.new("RGB", (_GW, _GH), (48, 10, 18))
+        draw = _GDraw.Draw(img)
+        for angle in range(0, 360, 24):
+            draw.pieslice((-150, -210, _GW + 150, _GH + 210), angle + i * 2, angle + i * 2 + 12, fill=(78, 18, 26))
+        if i < 22:
+            push = int(min(1, i / 12) ** 2 * 56)
+            shake = (i % 2) * 8 - 4 if i >= 12 else 0
+            for x, tile, c, label_x in ((18 + push, tiles[0], a, 100), (262 - push, tiles[1], d, 320)):
+                draw.rounded_rectangle((x - 5, 92 + shake, x + 145, 198 + shake), 10, fill=(255, 214, 92))
+                img.paste(tile, (x, 97 + shake))
+                _map_label(draw, (label_x, 232), c["name"], 180, 20)
+            if i >= 12:
+                for size, color in (((i - 11) * 9 + 14, (255, 140, 36)), ((i - 11) * 5 + 8, (255, 236, 110))):
+                    draw.polygon([(210 + (size if k % 2 else size * 0.45) * math.sin(k * math.pi / 10),
+                                   145 - (size if k % 2 else size * 0.45) * math.cos(k * math.pi / 10)) for k in range(20)], fill=color)
+        else:
+            draw.rounded_rectangle((89, 69, 331, 231), 14, fill=(255, 214, 92))
+            img.paste(ImageOps.fit(tiles[0 if a_wins else 1], (230, 150)), (95, 75))
+            _map_label(draw, (_GW // 2, 265), (a if a_wins else d)["name"], 380, 30)
+        _map_label(draw, (_GW // 2, 36), f"РАУНД {number}" if i < 22 else "ПОБЕДА!", 360, 36)
+        frames.append(img)
+    return _make_animation(frames)[0]
+
+
+def _draw_fronts(img, world: dict, countries: dict) -> None:
+    """Линия фронта между ближайшими регионами воюющих стран."""
+    draw = _GDraw.Draw(img)
+    for c in countries.values():
+        foe = countries.get((c.get("war") or {}).get("foe"))
+        if not foe:
+            continue
+        pairs = [(world["regions"][x][2], world["regions"][y][2]) for x in c["regions"] for y in foe["regions"]
+                 if x in world["regions"] and y in world["regions"]]
+        if not pairs:
+            continue
+        p, q = min(pairs, key=lambda v: (v[0][0] - v[1][0]) ** 2 + (v[0][1] - v[1][1]) ** 2)
+        draw.line([p, q], fill=(236, 30, 44), width=7)
+        x, y = (p[0] + q[0]) // 2, (p[1] + q[1]) // 2
+        draw.ellipse((x - 26, y - 26, x + 26, y + 26), fill=(120, 8, 22), outline=(255, 214, 92), width=3)
+        for side in (-1, 1):  # скрещённые мечи
+            draw.line([(x - 14 * side, y - 15), (x + 13 * side, y + 12)], fill=(245, 245, 250), width=5)
+            draw.line([(x + 5 * side, y + 16), (x + 16 * side, y + 5)], fill=(255, 214, 92), width=4)
+
+
+# ============ СТОЛИЦА, ТОРГОВЛЯ, АЛЬЯНСЫ ============
+ADJACENT = {("farm", "house"): 3, ("house", "house"): 1, ("farm", "farm"): 2, ("farm", "saw"): 1, ("plant", "saw"): 3,
+            ("mine", "plant"): 4, ("plant", "rig"): 5, ("house", "rig"): -3, ("house", "plant"): -2}
+CONVOY_TIME, CONVOY_RES, CONVOY_PAY, ESCORT_PRICE = 300, 100, 800, 300
+ALLY_COLORS = ((235, 60, 70), (60, 140, 255), (80, 210, 90), (190, 90, 255), (255, 140, 40), (40, 214, 204))
+_alliance_cache = None
+
+
+def _city_bonus(c: dict) -> int:
+    city, total = c.get("city", {}), 0
+    for cell, kind in city.items():
+        i = int(cell)
+        for j in ([i + 1] if i % 6 < 5 else []) + [i + 6]:
+            if str(j) in city:
+                total += ADJACENT.get(tuple(sorted((kind, city[str(j)]))), 0)
+    return max(-20, min(40, total))
+
+
+def _unplaced(c: dict, key: str) -> int:
+    return c["buildings"].get(key, 0) - sum(v == key for v in c.get("city", {}).values())
+
+
+def _building_sprite(kind: str, era: int):
+    cache = ("city", kind, era)
+    if cache in _SYMBOL_CACHE:
+        return _SYMBOL_CACHE[cache]
+    line = (44, 30, 30)
+
+    def paint(d):
+        d.ellipse([10, 70, 82, 88], fill=(0, 0, 0, 70))
+        if kind == "house":  # хижина → каменный дом → кирпич → многоэтажка → башня
+            wall, roof, top = (((170, 120, 76), (196, 150, 70), 46), ((228, 216, 192), (184, 54, 44), 40), ((178, 86, 60), (86, 74, 74), 34),
+                               ((198, 202, 212), (96, 112, 134), 20), ((112, 188, 236), (36, 58, 108), 8))[era]
+            d.rectangle([22, top, 68, 80], fill=wall, outline=line)
+            if era < 3:
+                d.polygon([(12, top), (45, top - 28), (78, top)], fill=roof, outline=line)
+            else:
+                d.rectangle([18, top - 7, 72, top], fill=roof)
+            for y in range(top + 8, 64, 13):
+                for x in (29, 51):
+                    d.rectangle([x, y, x + 10, y + 8], fill=(255, 228, 120), outline=line)
+            d.rectangle([39, 66, 51, 80], fill=(92, 56, 34))
+        elif kind == "farm":
+            d.rectangle([8, 16, 82, 82], fill=(148, 104, 56), outline=line)
+            for x in range(15, 80, 12):
+                d.line([(x, 20), (x, 78)], fill=(236, 198, 68) if era < 3 else (112, 206, 80), width=6)
+            if era >= 2:
+                d.rectangle([48, 52, 74, 66], fill=(210, 52, 40), outline=line)
+                for x, r in ((52, 8), (72, 6)):
+                    d.ellipse([x - r, 70 - r, x + r, 70 + r], fill=(36, 34, 40))
+        elif kind == "saw":
+            d.rectangle([12, 44, 56, 80], fill=(146, 100, 62), outline=line)
+            d.polygon([(8, 44), (34, 22), (60, 44)], fill=(98, 66, 44) if era < 3 else (200, 70, 50), outline=line)
+            for x, y in ((66, 72), (80, 72), (73, 58)):
+                d.ellipse([x - 8, y - 8, x + 8, y + 8], fill=(176, 122, 70), outline=line)
+                d.ellipse([x - 3, y - 3, x + 3, y + 3], fill=(230, 190, 130))
+        elif kind == "mine":
+            d.polygon([(6, 80), (45, 16), (84, 80)], fill=(126, 116, 122), outline=line)
+            d.polygon([(32, 38), (45, 16), (58, 38), (45, 34)], fill=(240, 244, 250))
+            d.pieslice([28, 52, 62, 108], 180, 360, fill=(28, 22, 28), outline=(176, 122, 70), width=4)
+        elif kind == "plant":
+            d.polygon([(8, 80), (8, 46), (28, 58), (28, 46), (48, 58), (48, 46), (82, 46), (82, 80)], fill=(162, 86, 68), outline=line)
+            d.rectangle([60, 14, 74, 46], fill=(112, 102, 104), outline=line)
+            for x, y, r in ((62, 9, 7), (50, 7, 9), (37, 10, 7)):
+                d.ellipse([x - r, y - r, x + r, y + r], fill=(206, 206, 218))
+            for x in range(16, 74, 16):
+                d.rectangle([x, 62, x + 9, 72], fill=(255, 228, 120))
+        else:
+            d.line([(20, 82), (45, 10), (70, 82)], fill=(232, 196, 70), width=5)
+            for y in (32, 50, 68):
+                d.line([(45 - (y - 10) // 3, y), (45 + (y - 10) // 3, y)], fill=(232, 196, 70), width=3)
+            d.ellipse([54, 66, 84, 86], fill=(34, 30, 40))
+    _SYMBOL_CACHE[cache] = _sprite(90, 90, paint)
+    return _SYMBOL_CACHE[cache]
+
+
+def _render_city(c: dict) -> io.BytesIO:
+    era = c.get("era", 0)
+    ground = ((128, 152, 76), (142, 160, 96), (152, 140, 120), (122, 132, 122), (70, 80, 102))[era]
+    road = ((152, 116, 70), (164, 152, 130), (108, 98, 94), (76, 80, 86), (30, 34, 54))[era]
+    img = _GImage.new("RGB", (640, 590), road)
+    draw, city = _GDraw.Draw(img), c.get("city", {})
+    for i in range(30):
+        x, y = 20 + i % 6 * 100, 70 + i // 6 * 100
+        draw.rounded_rectangle((x + 4, y + 4, x + 96, y + 96), 12, fill=ground, outline=(80, 224, 255) if era == 4 else None, width=2)
+        if str(i) in city:
+            sprite = _building_sprite(city[str(i)], era)
+            img.paste(sprite, (x + 5, y + 5), sprite)
+        else:
+            _map_label(draw, (x + 50, y + 50), str(i + 1), 60, 22)
+    if era == 1:  # крепостные стены
+        for x in range(0, 640, 28):
+            draw.rectangle((x, 58, x + 16, 70), fill=(196, 188, 170))
+            draw.rectangle((x, 572, x + 16, 590), fill=(196, 188, 170))
+    _map_label(draw, (320, 34), f"СТОЛИЦА · {ERAS[era][0].split(' ', 1)[1].upper()}", 600, 30)
+    out = io.BytesIO()
+    img.save(out, format="JPEG", quality=92)
+    out.seek(0)
+    out.name = "city.jpg"
+    return out
+
+
+def _city_caption(c: dict):
+    return (f"🏙 <b>Столица «{escape_html(c['name'])}»</b>\nБонус за соседство: <b>{_city_bonus(c):+}%</b> к доходу\n\n"
+            "Хорошо рядом: ферма и дом, шахта и завод, вышка и завод. Плохо: дом у завода или вышки.\nНовые здания строй в «Построить».")
+
+
+def _city_kb(uid: int, c: dict):
+    items = [(f"{b[0]} {b[1]} ×{_unplaced(c, k)}", f"cp_{k}") for k, b in BUILDINGS.items() if _unplaced(c, k) > 0]
+    return _ct_kb(uid, _pairs(items) + ([[("🧹 Убрать всё", "cx")]] if c.get("city") else []))
+
+
+def _free_ships(c: dict) -> int:
+    return c["army"].get("navy", 0) - len(c.get("convoys", [])) - sum(1 for a in c.get("attacks", []) if len(a) > 4 and a[4] == "navy")
+
+
+def _alliances() -> dict:
+    global _alliance_cache
+    if _alliance_cache is None:
+        _alliance_cache = dict(_load_file("alliances.json", {}))
+    return _alliance_cache
+
+
+def _alliance_of(uid: str):
+    return next((aid for aid, a in _alliances().items() if uid in a["members"]), None)
+
+
+def _alliance_color(c: dict):
+    aid = _alliance_of(next((u for u, o in _countries().items() if o is c), None))
+    return tuple(_alliances()[aid]["color"]) if aid else (255, 214, 92)
+
+
+def _tell(chat_ids, text: str, kb=None) -> None:
+    for chat_id in dict.fromkeys(chat_ids):
+        try:
+            bot.send_message(chat_id, text, reply_markup=kb)
+        except Exception as e:
+            logging.warning("[COUNTRY] не доставлено %s: %s", chat_id, e)
+
+
+def _resolve_vote(aid: str) -> None:
+    """Вызывается под _country_lock."""
+    ally = _alliances()[aid]
+    vote = ally.pop("vote")
+    target = _countries().get(vote["target"])
+    passed = bool(target) and len(vote["yes"]) > len(vote["no"])
+    if passed and vote["kind"] == "s":
+        _accrue(target)
+        target["sanction"] = time.time() + 86400
+    elif passed:
+        for uid in ally["members"]:
+            member = _countries().get(uid)
+            if not member:
+                continue
+            member.setdefault("truce", {})[vote["target"]] = target.setdefault("truce", {})[uid] = time.time() + 86400
+            for side, foe in ((member, vote["target"]), (target, uid)):
+                if side.get("war", {}).get("foe") == foe:
+                    side.pop("war")
+    title = "санкции (-30% дохода на сутки)" if vote["kind"] == "s" else "перемирие на сутки"
+    _tell([vote["chat"]] + [int(u) for u in ally["members"]],
+          f"⚖️ «{escape_html(ally['name'])}»: {title} против «{escape_html(target['name'] if target else '?')}» — "
+          f"<b>{'приняты' if passed else 'отклонены'}</b> ({len(vote['yes'])}:{len(vote['no'])})")
+    _save("alliances.json", _alliances())
+    _save("countries.json", _countries())
+
+
+def _world_tick() -> None:
+    """Прибытие караванов и конец голосований."""
+    arrived = []
+    with _country_lock:
+        for c in _countries().values():
+            for convoy in [x for x in c.get("convoys", []) if x["end"] <= time.time()]:
+                c["convoys"].remove(convoy)
+                partner = _countries().get(convoy["to"])
+                if partner:
+                    partner["resources"] += convoy["res"]
+                c["coins"] += CONVOY_PAY
+                arrived.append((convoy["chat"], f"📦 Караван «{escape_html(c['name'])}» дошёл: +{CONVOY_PAY} монет отправителю"
+                                + (f", +{convoy['res']} ресурсов стране «{escape_html(partner['name'])}»" if partner else "")))
+        if arrived:
+            _save("countries.json", _countries())
+        for aid, ally in list(_alliances().items()):
+            if ally.get("vote") and ally["vote"]["until"] <= time.time():
+                _resolve_vote(aid)
+    for chat_id, text in arrived:
+        _tell([chat_id], text)
+
+
+def _more_menus(call, c: dict, action: str) -> None:
+    uid, chat_id, parts = call.from_user.id, call.message.chat.id, action.split("_")
+    me, head = str(uid), parts[0]
+    key = "city" if head in ("city", "cp", "cc", "cx") else "trade" if head in ("trade", "tp", "ts") else "alliance"
+    answer = lambda text=None: bot.answer_callback_query(call.id, text, show_alert=bool(text))
+    if not is_feature_enabled(key, uid):
+        answer("Эта механика сейчас выключена")
+        return
+    others = {u: o for u, o in _countries().items() if u != me}
+    where = {"chat_id": chat_id, "message_id": call.message.message_id}
+
+    if key == "city":
+        if head == "city":
+            answer()
+            bot.send_photo(chat_id, _render_city(c), caption=_city_caption(c), reply_markup=_city_kb(uid, c))
+        elif head == "cp":
+            answer("Теперь выбери клетку")
+            city = c.get("city", {})
+            cells = [(BUILDINGS[city[str(i)]][0] if str(i) in city else str(i + 1), f"cc_{parts[1]}_{i}") for i in range(30)]
+            bot.edit_message_reply_markup(reply_markup=_ct_kb(uid, [cells[i:i + 6] for i in range(0, 30, 6)] + [[("🔙 Назад", "city")]]), **where)
+        else:
+            with _country_lock:
+                _accrue(c)
+                if head == "cx":
+                    c["city"] = {}
+                elif parts[2] in c.get("city", {}) or _unplaced(c, parts[1]) < 1:
+                    answer("Клетка занята или таких зданий не осталось")
+                    return
+                else:
+                    c.setdefault("city", {})[parts[2]] = parts[1]
+                _save("countries.json", _countries())
+            answer()
+            bot.edit_message_media(telebot.types.InputMediaPhoto(_render_city(c), caption=_city_caption(c), parse_mode="HTML"),
+                                   reply_markup=_city_kb(uid, c), **where)
+        return
+
+    if key == "trade":
+        if head == "trade":
+            answer()
+            rows = [[(f"📦 {o['name']}", f"tp_{u}")] for u, o in list(others.items())[:20]]
+            bot.send_message(chat_id, f"🚢 <b>ТОРГОВЛЯ</b>\nКараван: {CONVOY_RES} твоих ресурсов партнёру, тебе {CONVOY_PAY} монет. Путь {CONVOY_TIME // 60} минут, нужен корабль.\n"
+                                      f"Свободных кораблей: {max(0, _free_ships(c))}", reply_markup=_ct_kb(uid, rows))
+        elif head == "tp":
+            answer()
+            _show(call, "Нужна охрана? Без неё пираты побеждают в половине случаев.",
+                  _ct_kb(uid, [[("Без охраны", f"ts_{parts[1]}_0")], [(f"🛡 С охраной · {ESCORT_PRICE} монет", f"ts_{parts[1]}_1")]]))
+        else:
+            escort = parts[2] == "1"
+            with _country_lock:
+                problem = ("Нет свободного корабля" if _free_ships(c) < 1 else "Не хватает ресурсов" if c["resources"] < CONVOY_RES
+                           else "Не хватает монет на охрану" if escort and c["coins"] < ESCORT_PRICE else None if parts[1] in others else "Партнёр не найден")
+                if not problem:
+                    cid = str(int(time.time()))
+                    c["resources"] -= CONVOY_RES
+                    c["coins"] -= ESCORT_PRICE if escort else 0
+                    c.setdefault("convoys", []).append({"id": cid, "to": parts[1], "res": CONVOY_RES, "escort": escort,
+                                                        "start": time.time(), "end": time.time() + CONVOY_TIME, "chat": chat_id})
+                    _save("countries.json", _countries())
+            answer(problem)
+            if not problem:
+                kb = InlineKeyboardMarkup()
+                kb.add(InlineKeyboardButton(text="🏴‍☠️ Перехватить", callback_data=f"pirate:{me}:{cid}"))
+                bot.send_message(chat_id, f"🚢 Караван «{escape_html(c['name'])}» вышел к «{escape_html(others[parts[1]]['name'])}»"
+                                          f"{' под охраной' if escort else ''}. Пираты, у вас 5 минут!", reply_markup=kb)
+        return
+
+    allies, aid = _alliances(), _alliance_of(me)
+    ally = allies.get(aid)
+    if head == "ally":
+        answer()
+        if ally:
+            names = ", ".join(escape_html(_countries()[u]["name"]) for u in ally["members"] if u in _countries())
+            rows = [[("💰 Внести 1000", "ad"), ("💸 Взять 1000", "aw")], [("⚖️ Санкции", "as"), ("🕊 Перемирие", "at")], [("🚪 Выйти", "aq")]]
+            text = f"🤝 <b>{escape_html(ally['name'])}</b>\nУчастники: {names}\nОбщая казна: {_n(ally['treasury'])} монет"
+        else:
+            rows = [[("➕ Создать · 2000 монет", "an")]] + [[(f"Вступить: {a['name']}", f"aj_{i}")] for i, a in allies.items() if len(a["members"]) < 5][:15]
+            text = "🤝 <b>АЛЬЯНСЫ</b>\nДо 5 стран: общий цвет на карте, казна и голосования Совета мира."
+        bot.send_message(chat_id, text, reply_markup=_ct_kb(uid, rows))
+        return
+    if head in ("as", "at"):
+        answer()
+        rows = [[(o["name"], f"ap_{head[1]}_{u}")] for u, o in others.items() if not ally or u not in ally["members"]][:20]
+        bot.send_message(chat_id, "⚖️ Против кого голосуем?" if rows else "Нет подходящих стран.", reply_markup=_ct_kb(uid, rows))
+        return
+    note, ask = "Готово", None
+    with _country_lock:
+        if head == "an" and not ally:
+            if c["coins"] < 2000:
+                note = "Нужно 2000 монет в казне"
+            else:
+                c["coins"] -= 2000
+                allies[str(int(time.time()))] = {"name": f"Союз «{c['name']}»", "color": random.choice(ALLY_COLORS), "leader": me, "members": [me], "treasury": 0}
+        elif head == "aj" and not ally and parts[1] in allies and len(allies[parts[1]]["members"]) < 5:
+            allies[parts[1]]["members"].append(me)
+        elif not ally:
+            note = "Сейчас это недоступно"
+        elif head == "aq":
+            ally["members"].remove(me)
+            if not ally["members"]:
+                allies.pop(aid)
+            elif ally["leader"] == me:
+                ally["leader"] = ally["members"][0]
+        elif head == "ad" and c["coins"] >= 1000:
+            c["coins"] -= 1000
+            ally["treasury"] += 1000
+        elif head == "aw" and ally["leader"] == me and ally["treasury"] >= 1000:
+            c["coins"] += 1000
+            ally["treasury"] -= 1000
+        elif head == "ap" and not ally.get("vote") and ally.get("voted_at", 0) + 7 * 86400 < time.time() and parts[2] in others:
+            ally["voted_at"] = time.time()
+            ally["vote"] = {"kind": parts[1], "target": parts[2], "yes": [me], "no": [], "until": time.time() + 3600, "chat": chat_id}
+            ask = others[parts[2]]["name"]
+        else:
+            note = "Нельзя: не хватает монет, ты не лидер или Совет уже голосовал на этой неделе"
+        _save("alliances.json", allies)
+        _save("countries.json", _countries())
+    answer(note)
+    if ask:
+        kb = InlineKeyboardMarkup()
+        kb.row(InlineKeyboardButton(text="✅ За", callback_data=f"vote:{aid}:y"), InlineKeyboardButton(text="❌ Против", callback_data=f"vote:{aid}:n"))
+        _tell([chat_id] + [int(u) for u in ally["members"] if u != me],
+              f"⚖️ Совет «{escape_html(ally['name'])}»: {'санкции' if parts[1] == 's' else 'перемирие'} против «{escape_html(ask)}». Голосование 1 час.", kb)
+        if len(ally["members"]) == 1:
+            with _country_lock:
+                _resolve_vote(aid)
+
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("vote:"))
+def vote_callback(call):
+    _, aid, choice = call.data.split(":")
+    uid = str(call.from_user.id)
+    with _country_lock:
+        ally = _alliances().get(aid)
+        vote = ally.get("vote") if ally else None
+        if not vote or uid not in ally["members"] or uid in vote["yes"] + vote["no"]:
+            bot.answer_callback_query(call.id, "Голос не принят", show_alert=True)
+            return
+        vote["yes" if choice == "y" else "no"].append(uid)
+        bot.answer_callback_query(call.id, "Голос принят")
+        if len(vote["yes"]) + len(vote["no"]) >= len(ally["members"]):
+            _resolve_vote(aid)
+        else:
+            _save("alliances.json", _alliances())
+
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("pirate:"))
+def pirate_callback(call):
+    _, owner, cid = call.data.split(":")
+    uid, text = str(call.from_user.id), None
+    with _country_lock:
+        victim, raider = _countries().get(owner), _countries().get(uid)
+        convoy = next((x for x in (victim or {}).get("convoys", []) if x["id"] == cid), None)
+        if not is_feature_enabled("trade", call.from_user.id):
+            problem = "Торговля выключена"
+        elif not convoy:
+            problem = "Караван уже ушёл"
+        elif uid in (owner, convoy["to"]) or uid in convoy.get("tried", []):
+            problem = "Этот караван тебе грабить нельзя"
+        elif not raider or _free_ships(raider) < 1:
+            problem = "Нужна страна и свободный корабль"
+        else:
+            problem = None
+            convoy.setdefault("tried", []).append(uid)
+            if random.random() < (0.2 if convoy["escort"] else 0.5):
+                victim["convoys"].remove(convoy)
+                raider["resources"] += convoy["res"]
+                text = f"🏴‍☠️ «{escape_html(raider['name'])}» грабит караван «{escape_html(victim['name'])}»: +{convoy['res']} ресурсов!"
+            else:
+                raider["army"]["navy"] -= 1
+                text = f"⚓ Караван «{escape_html(victim['name'])}» отбился, «{escape_html(raider['name'])}» теряет корабль."
+            _save("countries.json", _countries())
+    bot.answer_callback_query(call.id, problem, show_alert=bool(problem))
+    if text:
+        bot.send_message(call.message.chat.id, text)
+
+
+def _draw_routes(img, world: dict, countries: dict) -> None:
+    draw = _GDraw.Draw(img)
+    for c in countries.values():
+        for convoy in c.get("convoys", []):
+            partner = countries.get(convoy["to"])
+            if not partner or not c["regions"] or not partner["regions"]:
+                continue
+            (x1, y1), (x2, y2) = world["regions"][c["regions"][0]][2], world["regions"][partner["regions"][0]][2]
+            for i in range(0, 24, 2):  # пунктир маршрута
+                draw.line([(x1 + (x2 - x1) * i / 24, y1 + (y2 - y1) * i / 24), (x1 + (x2 - x1) * (i + 1) / 24, y1 + (y2 - y1) * (i + 1) / 24)],
+                          fill=(255, 255, 255), width=4)
+            done = max(0.05, min(0.95, (time.time() - convoy["start"]) / CONVOY_TIME))
+            icon = _transport_icon("navy")
+            img.paste(icon, (int(x1 + (x2 - x1) * done) - 23, int(y1 + (y2 - y1) * done) - 23), icon)
 
 
 # ============ КАРТА ВЫМЫШЛЕННОГО МИРА ============
@@ -2476,7 +3138,7 @@ def _paint_country(img, world: dict, c: dict) -> None:
         tile = _GImage.new("RGB", size, (142, 148, 160))
         if flag:
             tile.paste(ImageOps.fit(flag, (inner[2] - inner[0], inner[3] - inner[1]), _GImage.LANCZOS), inner[:2])
-        for width, color in ((11, (14, 26, 46)), (7, (255, 214, 92))):
+        for width, color in ((11, (14, 26, 46)), (7, _alliance_color(c))):
             img.paste(color, box, ImageChops.subtract(mask.filter(ImageFilter.MaxFilter(width)), mask))
         img.paste(ImageChops.multiply(tile, world["soft"].crop(box)), box[:2], mask)
         for r in ids:
@@ -2527,6 +3189,9 @@ def render_map(only_uid: str = None, focus: str = None) -> io.BytesIO:
                 x, y = world["regions"][a[0]][2]
                 icon = _transport_icon(a[4])
                 img.paste(icon, (x - 23, y - 23), icon)
+    if not mine:
+        _draw_fronts(img, world, countries)
+        _draw_routes(img, world, countries)
     draw = _GDraw.Draw(img)
     if not mine and not focus:
         owned = {r for c in countries.values() for r in c["regions"]}
@@ -10859,6 +11524,12 @@ def adm_tech_setmsg_handler(message):
 FEATURE_LABELS = {
     "country": "🏭 Симулятор страны и карта",
     "craft": "⚒ Объединение 10 карт в одну",
+    "war": "⚔️ Войны стран",
+    "rulers": "👑 Правители и события",
+    "spy": "🕵️ Шпионаж",
+    "city": "🏙 Столица",
+    "trade": "🚢 Торговля и пираты",
+    "alliance": "🤝 Альянсы",
     "cards": "🃏 Карточки (/countryball)",
     "inventory": "🎒 Инвентарь",
     "profile": "🖥️ Профиль",
@@ -14683,6 +15354,7 @@ def main():
 
     _countries()  # читаем до конца загрузки, чтобы не затереть данные
     _transfers()
+    _alliances()
     _gh_state["loading"] = False
     _migrate_countries()
     threading.Thread(target=_world, name="map-warmup", daemon=True).start()
