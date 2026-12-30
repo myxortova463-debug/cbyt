@@ -930,25 +930,14 @@
     },
     "8143515129": {
       "snowballs": 1,
-      "mandarins": 0,
+      "mandarins": 1100,
       "damage_level": 0,
       "mandarin_level": 0,
       "tree_level": 1,
       "last_throw": 1798654582.947032
     }
   },
-  "boss": {
-    "hp": 499990,
-    "max_hp": 500000,
-    "ends_at": 1798654752.498356,
-    "damage": {
-      "8143515129": 10
-    },
-    "throws": {
-      "8143515129": 1
-    },
-    "name": "❄️ Ледяной хранитель"
-  },
+  "boss": null,
   "next_boss_at": 1798656372.498356,
   "settings": {
     "event_enabled": true,
