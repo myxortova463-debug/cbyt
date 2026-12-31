@@ -5493,5 +5493,12 @@
       "action": "Получил карту",
       "details": "TAKI CountryBalls [Редкая]"
     }
+  ],
+  "8447909123": [
+    {
+      "time": "2026-12-31T20:50:33.812890+03:00",
+      "action": "Получил карту",
+      "details": "Diyorbek CountryBalls [Эпическая]"
+    }
   ]
 }
