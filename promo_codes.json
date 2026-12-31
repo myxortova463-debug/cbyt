@@ -120,5 +120,21 @@
     "expires_at": null,
     "time_from": null,
     "time_to": null
+  },
+  "С_НАСТУПАЮЩИМ": {
+    "coins": 2400,
+    "exp": 1450,
+    "cards": [
+      "ПИЗДАБОТУ"
+    ],
+    "vip_days": 5,
+    "activations": 2,
+    "per_user_limit": 1,
+    "used": 0,
+    "used_by": [],
+    "youtuber": false,
+    "expires_at": null,
+    "time_from": null,
+    "time_to": null
   }
 }
