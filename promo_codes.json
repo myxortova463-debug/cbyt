@@ -151,10 +151,11 @@
     "vip_days": 7,
     "activations": 15,
     "per_user_limit": 1,
-    "used": 2,
+    "used": 3,
     "used_by": [
       8445649431,
-      5956091492
+      5956091492,
+      5294459475
     ],
     "youtuber": false,
     "expires_at": null,
