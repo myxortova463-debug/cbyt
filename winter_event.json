@@ -945,8 +945,15 @@
       "last_throw": 1798660126.36857
     }
   },
-  "boss": null,
-  "next_boss_at": 1798719404.256516,
+  "boss": {
+    "hp": 500000,
+    "max_hp": 500000,
+    "ends_at": 1798719585.789917,
+    "damage": {},
+    "throws": {},
+    "name": "❄️ Ледяной хранитель"
+  },
+  "next_boss_at": 1798721205.789917,
   "settings": {
     "event_enabled": true,
     "boss_enabled": true,
