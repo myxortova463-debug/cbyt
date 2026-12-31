@@ -157,5 +157,24 @@
     "expires_at": null,
     "time_from": null,
     "time_to": null
+  },
+  "ДАВИД_НГ": {
+    "coins": 10000,
+    "exp": 4000,
+    "cards": [
+      "Эдвард",
+      "BelarusBall CountryBalls",
+      "Geymer_Herobrin",
+      "Тимофей CountryBalls"
+    ],
+    "vip_days": 7,
+    "activations": 10,
+    "per_user_limit": 1,
+    "used": 0,
+    "used_by": [],
+    "youtuber": false,
+    "expires_at": null,
+    "time_from": null,
+    "time_to": null
   }
 }
