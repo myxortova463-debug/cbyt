@@ -141,5 +141,21 @@
     "expires_at": null,
     "time_from": null,
     "time_to": null
+  },
+  "НИКИТКА_НГ": {
+    "coins": 12000,
+    "exp": 4000,
+    "cards": [
+      "Мистер Болл"
+    ],
+    "vip_days": 7,
+    "activations": 15,
+    "per_user_limit": 1,
+    "used": 0,
+    "used_by": [],
+    "youtuber": false,
+    "expires_at": null,
+    "time_from": null,
+    "time_to": null
   }
 }
