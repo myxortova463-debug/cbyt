@@ -586,24 +586,24 @@
     "ideology": "rep",
     "ruler": "@Chink2",
     "date": "2 января 2027",
-    "coins": 800,
-    "resources": 15,
+    "coins": 500,
+    "resources": 0,
     "pop": 13,
     "buildings": {
       "house": 1,
       "farm": 1
     },
     "army": {
-      "inf": 16
+      "inf": 19
     },
     "regions": [
       "sa-13"
     ],
     "pending": [
-      14.178385330905718,
-      0.584834258457025
+      14.809715860876244,
+      0.6122714827060701
     ],
-    "updated": 1798915483.4557717,
+    "updated": 1798915513.387289,
     "dynasty": {
       "n": 1,
       "trait": 1,
