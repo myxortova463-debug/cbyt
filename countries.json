@@ -85,19 +85,21 @@
     "ideology": "com",
     "ruler": "@USSSR8000",
     "date": "2 января 2027",
-    "coins": 5000,
+    "coins": 4000,
     "resources": 100,
     "pop": 5,
-    "buildings": {},
+    "buildings": {
+      "farm": 1
+    },
     "army": {},
     "regions": [
       "sa-17"
     ],
     "pending": [
-      0,
-      0
+      0.14095075825850167,
+      0.0
     ],
-    "updated": 1798907488.4911647,
+    "updated": 1798907589.9757106,
     "dynasty": {
       "n": 1,
       "trait": 0,
