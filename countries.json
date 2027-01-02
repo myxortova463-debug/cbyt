@@ -258,5 +258,34 @@
       "event": 4,
       "next": 0
     }
+  },
+  "8249414322": {
+    "name": "Великая Мордовия",
+    "flag": "AgACAgIAAyEFAATZG3fqAAJ6d2s5L68FPuTnWmgJAAF89mmz1iurtgACtSNrG0afyElipJcjuaY7xgEAAwIAA3kAAz0E",
+    "ideology": "rep",
+    "ruler": "🎄❄️MORDOVА🇷🇺🇫🇮🇪🇪🇭🇺❄️🎄",
+    "date": "2 января 2027",
+    "coins": 5000,
+    "resources": 100,
+    "pop": 5,
+    "buildings": {},
+    "army": {},
+    "regions": [
+      "af-12"
+    ],
+    "pending": [
+      0.01968976946340667,
+      0.0
+    ],
+    "updated": 1798909919.1130352,
+    "dynasty": {
+      "n": 1,
+      "trait": 3,
+      "born": 1798909908.2445395,
+      "age": 24,
+      "life": 64,
+      "event": 0,
+      "next": 0
+    }
   }
 }
