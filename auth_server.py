@@ -306,6 +306,43 @@ def admin_faq():
     return jsonify({"ok": True, "items": items})
 
 
+@app.route("/api/admin/command", methods=["POST", "OPTIONS"])
+def admin_command():
+    if request.method == "OPTIONS":
+        return _json_options()
+    _, error = _require_admin()
+    if error:
+        return error
+    if not GITHUB_TOKEN:
+        return jsonify({"error": "github_token_missing"}), 503
+    body = request.get_json(silent=True) or {}
+    kind = body.get("type")
+    try:
+        command = {"id": secrets.token_hex(8), "ts": time.time(), "type": kind}
+        if kind in ("give", "ban", "unban"):
+            command["uid"] = int(body["uid"])
+        if kind == "give":
+            for key in ("coins", "exp"):
+                command[key] = max(-10_000_000, min(10_000_000, int(body.get(key, 0))))
+        elif kind == "ban":
+            command["reason"] = str(body.get("reason", ""))[:200]
+        elif kind == "feature":
+            command.update(key=str(body["key"])[:30], on=bool(body["on"]))
+        elif kind == "report_close":
+            command["report"] = str(body["report"])[:30]
+        elif kind != "unban":
+            return jsonify({"error": "unknown_command"}), 400
+    except (KeyError, TypeError, ValueError):
+        return jsonify({"error": "bad_request"}), 400
+    try:
+        items = _github_file("web_commands.json")[0].get("items", [])[-49:]
+        _github_write_json("web_commands.json", {"items": items + [command]}, "Website admin command")
+    except Exception:
+        logging.exception("Could not queue admin command")
+        return jsonify({"error": "github_write_failed"}), 502
+    return jsonify({"ok": True})
+
+
 @app.route("/api/admin/texts", methods=["GET", "PUT", "OPTIONS"])
 def admin_texts():
     if request.method == "OPTIONS":
@@ -366,11 +403,12 @@ def admin_promos():
         if code in promos or f"#{code}" in promos:
             return jsonify({"error": "code_exists"}), 409
         coins, exp, vip_days, activations, per_user_limit = (int(body.get(k, 0)) for k in ("coins", "exp", "vip_days", "activations", "per_user_limit"))
-        if min(coins, exp, vip_days) < 0 or max(coins, exp, vip_days) > 1000000 or not 1 <= activations <= 1000000 or not 1 <= per_user_limit <= 100:
+        snowballs, mandarins = int(body.get("snowballs", 0) or 0), int(body.get("mandarins", 0) or 0)
+        if min(coins, exp, vip_days, snowballs, mandarins) < 0 or max(coins, exp, vip_days, snowballs, mandarins) > 1000000 or not 1 <= activations <= 1000000 or not 1 <= per_user_limit <= 100:
             return jsonify({"error": "invalid_reward_or_limit"}), 400
-        if not any((coins, exp, vip_days)):
+        if not any((coins, exp, vip_days, snowballs, mandarins)):
             return jsonify({"error": "empty_reward"}), 400
-        promos[code] = {"coins": coins, "exp": exp, "cards": [], "vip_days": vip_days, "activations": activations, "used": 0, "used_by": [], "per_user_limit": per_user_limit, "youtuber": False, "expires_at": None, "time_from": None, "time_to": None}
+        promos[code] = {"snowballs": snowballs, "mandarins": mandarins, "coins": coins, "exp": exp, "cards": [], "vip_days": vip_days, "activations": activations, "used": 0, "used_by": [], "per_user_limit": per_user_limit, "youtuber": False, "expires_at": None, "time_from": None, "time_to": None}
         _github_write_json("promo_codes.json", promos, f"Create CBYT promo code {code} from website admin")
         return jsonify({"ok": True, "code": code})
     except requests.HTTPError as exc:

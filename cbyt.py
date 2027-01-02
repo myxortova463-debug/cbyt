@@ -159,13 +159,15 @@ DEFAULT_FEATURES = {
     "movement": True, "whitelist": True, "tech_mode": True, "events": True, "reports": True,
     "sell_cards": True, "fines": True,
     "auction": True, "daily_reward": True,
-    "game_casino": True, "game_dice": True, "game_mines": True,
-    "game_dealer": True, "game_coin": True,
+    "game_roulette": True, "game_wheel": True, "game_casino": True, "game_dice": True, "game_mines": True,
+    "game_dealer": True, "game_coin": True, "game_roulette": True, "game_wheel": True,
 }
 
 # ============ ДЕФОЛТЫ ДЕП-ИГР ============
 _BETS = {"min_bet": 10, "max_bet": 10000}
 DEFAULT_GAMES = {
+    "roulette": {**_BETS, "zero_chance": 2.7, "color_mult": 2, "zero_mult": 36},
+    "wheel": {**_BETS, "x05_chance": 20, "x15_chance": 20, "x2_chance": 10, "x5_chance": 4, "x10_chance": 1},
     "casino": {**_BETS, "jackpot_chance": 3, "triple_chance": 10, "pair_chance": 22,
                "jackpot_mult": 10, "triple_mult": 3, "pair_mult": 1.5},
     "dice":   {**_BETS, "edge_chance": 16.7, "mid_chance": 15, "near_chance": 16.7,
@@ -310,6 +312,7 @@ def _default_texts() -> dict:
         "tech_msg_default": "🔧 Бот на технических работах. Заходите позже.",
         "whitelist_only": "🔒 <b>Бот работает только для участников белого списка.</b>",
         # ---- WINTER EVENT ----
+        "winter_pumpkin_announce": "🎃 <b>ПОЯВИЛАСЬ СНЕЖНАЯ ТЫКВА!</b>\n\n❤️ Здоровье: <b>250 000</b>\n⏳ На битву 3 минуты. Жми «Бросить снежок»!",
         "winter_boss_announce": ("👑 <b>ПОЯВИЛСЯ ЛЕДЯНОЙ ХРАНИТЕЛЬ!</b>\n\n"
             "❤️ Здоровье: <b>500 000 / 500 000</b>\n"
             "⏳ Босс пробудет 3 минуты.\n"
@@ -2249,6 +2252,107 @@ def country_callback(call):
         send_map(chat_id, uid, caption=f"🗺️ <b>Карта изменилась!</b> {escape_html(c['name'])} захватывает: {captured}")
 
 
+# ============ ТОП СТРАН ============
+@bot.message_handler(commands=["countrytop"])
+@bot.message_handler(func=lambda m: bool(m.text) and m.text.lower() in ("топ стран", "топстран"))
+def countrytop_command(message):
+    if not is_feature_enabled("country", message.from_user.id):
+        bot.reply_to(message, COUNTRY_OFF)
+        return
+    medals = ["🥇", "🥈", "🥉"]
+
+    def build(value, suffix: str = "") -> str:
+        rows = sorted(_countries().values(), key=value, reverse=True)[:10]
+        return "\n".join(f"{medals[i] if i < 3 else f'{i + 1}.'} {escape_html(c['name'])} ({escape_html(c['ruler'])}) — <b>{value(c):,}</b>{suffix}"
+                         for i, c in enumerate(rows)) or "   <i>Пока пусто</i>"
+
+    bot.reply_to(message, f"🏆 <b>ТОП СТРАН</b>\n{THICK_LINE}\n🗺️ <b>ПО ТЕРРИТОРИЯМ:</b>\n<blockquote>{build(lambda c: len(c['regions']))}</blockquote>\n"
+                          f"{THICK_LINE}\n⚔️ <b>ПО СИЛЕ АРМИИ:</b>\n<blockquote>{build(_power)}</blockquote>\n"
+                          f"{THICK_LINE}\n💰 <b>ПО КАЗНЕ:</b>\n<blockquote>{build(lambda c: int(c['coins']), ' монет')}</blockquote>\n{THICK_LINE}")
+
+
+# ============ КОНСТРУКТОР ПРОМОКОДОВ ============
+PROMO_FIELDS = (("coins", "💸 Монеты"), ("exp", "💎 Опыт"), ("snowballs", "❄️ Снежинки"), ("mandarins", "🍊 Мандаринки"),
+                ("vip_days", "⭐ VIP, дней"), ("activations", "👥 Активаций"), ("days", "📅 Срок, дней"))
+promo_drafts: dict = {}
+
+
+def _promo_panel(chat_id: int, uid: int, message_id: int = None) -> None:
+    draft = promo_drafts[uid]
+    text = f"🎁 <b>НОВЫЙ ПРОМОКОД</b> <code>{draft['code']}</code>\n\n" + "\n".join(
+        f"{label}: <b>{draft[key] or '—'}</b>" for key, label in PROMO_FIELDS) + "\n\nНажми поле, чтобы изменить."
+    kb = InlineKeyboardMarkup()
+    buttons = [InlineKeyboardButton(text=label, callback_data=f"pb:{key}") for key, label in (("code", "🔤 Название"),) + PROMO_FIELDS]
+    for i in range(0, len(buttons), 2):
+        kb.row(*buttons[i:i + 2])
+    kb.row(InlineKeyboardButton(text="✅ Создать", callback_data="pb:ok"), InlineKeyboardButton(text="❌ Отмена", callback_data="pb:no"))
+    if message_id:
+        safe_edit_text(chat_id, message_id, text, kb)
+    else:
+        bot.send_message(chat_id, text, reply_markup=kb)
+
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("pb:"))
+def promo_builder(call):
+    uid, chat_id, action = call.from_user.id, call.message.chat.id, call.data[3:]
+    if not is_admin(uid):
+        bot.answer_callback_query(call.id)
+        return
+    if action == "new":
+        bot.answer_callback_query(call.id)
+        promo_drafts[uid] = {"code": "NY" + "".join(random.choices("ABCDEFGHJKLMNPQRSTUVWXYZ23456789", k=6)),
+                             **{key: 0 for key, _ in PROMO_FIELDS}, "activations": 100}
+        _promo_panel(chat_id, uid, call.message.message_id)
+        return
+    draft = promo_drafts.get(uid)
+    if not draft:
+        bot.answer_callback_query(call.id, "Черновик устарел, начни заново", show_alert=True)
+        return
+    if action == "no":
+        promo_drafts.pop(uid, None)
+        bot.answer_callback_query(call.id)
+        safe_edit_text(chat_id, call.message.message_id, "Создание промокода отменено.")
+    elif action == "ok":
+        rewards = ("coins", "exp", "snowballs", "mandarins", "vip_days")
+        if not any(draft[k] for k in rewards) or draft["code"] in promo_codes:
+            bot.answer_callback_query(call.id, "Добавь награду и выбери свободное название", show_alert=True)
+            return
+        promo_codes[draft["code"]] = {**{k: draft[k] for k in rewards}, "cards": [], "activations": max(1, draft["activations"]),
+                                      "per_user_limit": 1, "used": 0, "used_by": [], "youtuber": False, "time_from": None, "time_to": None,
+                                      "expires_at": (now_msk() + timedelta(days=draft["days"])).isoformat() if draft["days"] else None}
+        save_promos()
+        promo_drafts.pop(uid, None)
+        bot.answer_callback_query(call.id, "Промокод создан")
+        safe_edit_text(chat_id, call.message.message_id, f"✅ Промокод создан: <code>{draft['code']}</code>\nАктивация: <code>промо {draft['code']}</code>")
+    else:
+        bot.answer_callback_query(call.id)
+        set_state(uid, "pb_value", field=action, panel=call.message.message_id)
+        bot.send_message(chat_id, "Напиши название латиницей или буквами и цифрами:" if action == "code" else "Напиши число (0 убирает):")
+
+
+@bot.message_handler(func=check_state("pb_value"))
+def promo_value(message):
+    uid, raw = message.from_user.id, (message.text or "").strip()
+    data = get_state_data(uid)
+    draft = promo_drafts.get(uid)
+    if not is_admin(uid) or not draft or raw.startswith("/"):
+        clear_state(uid)
+        return
+    if data["field"] == "code":
+        code = raw.upper().lstrip("#")
+        if not (0 < len(code) <= 32 and all(ch.isalnum() or ch in "_-" for ch in code)) or code in promo_codes:
+            bot.reply_to(message, "Такое название не подходит или уже занято. Другое:")
+            return
+        draft["code"] = code
+    elif raw.isdigit() and int(raw) <= 10_000_000:
+        draft[data["field"]] = int(raw)
+    else:
+        bot.reply_to(message, "Нужно целое число. Ещё раз:")
+        return
+    clear_state(uid)
+    _promo_panel(message.chat.id, uid)
+
+
 # ============ ПРАВИТЕЛИ, ШПИОНАЖ, ВОЙНЫ ============
 TRAITS = (("Мудрый", 10, 0, 0, 0), ("Воинственный", 0, 0, 15, 0), ("Щедрый", -5, 0, 0, 10),
           ("Скупой", 20, 0, 0, -10), ("Строитель", 0, 20, 0, 0))  # доход, производство, армия, счастье
@@ -3255,6 +3359,160 @@ def map_command(message):
     send_map(message.chat.id, message.from_user.id)
 
 
+# ============ КОМАНДЫ ИЗ АДМИНКИ САЙТА ============
+def _web_execute(cmd: dict) -> None:
+    kind = cmd.get("type")
+    if kind == "give":
+        uid = int(cmd["uid"])
+        user_coins[uid] = max(0, user_coins.get(uid, 0) + int(cmd.get("coins", 0)))
+        user_exp[uid] = max(0, user_exp.get(uid, 0) + int(cmd.get("exp", 0)))
+        _save("user_coins.json", {str(k): v for k, v in user_coins.items()})
+        _save("user_exp.json", {str(k): v for k, v in user_exp.items()})
+    elif kind == "ban":
+        blocked_users[int(cmd["uid"])] = {"reason": str(cmd.get("reason", "")), "until": None, "by": None, "time": now_msk().isoformat()}
+        save_blocked_users()
+    elif kind == "unban":
+        blocked_users.pop(int(cmd["uid"]), None)
+        save_blocked_users()
+    elif kind == "feature" and cmd.get("key") in FEATURE_LABELS:
+        features[cmd["key"]] = bool(cmd.get("on"))
+        save_features()
+    elif kind == "report_close":
+        for report in reports:
+            if str(report.get("id")) == str(cmd.get("report")):
+                report["status"] = "closed"
+        save_reports()
+
+
+def _web_loop() -> None:
+    done = set(_load_file("web_done.json", []))
+    while True:
+        time.sleep(30)
+        try:
+            found = github_get_file("web_commands.json")
+            items = found[0].get("items", []) if found else []
+            # старше 15 минут не выполняем, чтобы после перезапуска ничего не повторилось
+            fresh = [c for c in items if c.get("id") not in done and time.time() - c.get("ts", 0) < 900]
+            for cmd in fresh:
+                done.add(cmd["id"])
+                try:
+                    _web_execute(cmd)
+                    logging.info("[WEB] выполнено: %s", cmd.get("type"))
+                except Exception:
+                    logging.exception("[WEB] команда не выполнена")
+            if fresh:
+                _save("web_done.json", list(done)[-200:])
+        except Exception:
+            logging.exception("[WEB] очередь не прочитана")
+
+
+# ============ УПРАВЛЕНИЕ ИГРОКОМ: НЕДОСТАЮЩИЕ КНОПКИ ============
+PLR_EXTRA = ("plr_upg_menu", "plr_upg", "plr_vip_menu", "plr_vipset", "plr_vipdate", "plr_reset_cd",
+             "plr_reset_bonus", "plr_set_cd", "plr_set_nick", "plr_fine", "plr_export")
+
+
+@bot.callback_query_handler(func=lambda c: c.data.split(":")[0] in PLR_EXTRA)
+def plr_extra_callback(call):
+    uid, chat_id, mid = call.from_user.id, call.message.chat.id, call.message.message_id
+    answer = lambda text=None: bot.answer_callback_query(call.id, text, show_alert=bool(text))
+    if not is_admin(uid):
+        answer()
+        return
+    parts = call.data.split(":")
+    action, target = parts[0], int(parts[1])
+    kb = InlineKeyboardMarkup()
+    btn = lambda text, data: InlineKeyboardButton(text=text, callback_data=data)
+    if action in ("plr_upg_menu", "plr_upg"):
+        if action == "plr_upg":
+            key = parts[2]
+            level = get_upgrade_level(target, key) + int(parts[3])
+            user_upgrades.setdefault(target, {})[key] = max(0, min(get_upgrade_max_level(key), level))
+            save_upgrades()
+        answer()
+        for key, branch in upgrade_branches().items():
+            kb.row(btn("➖", f"plr_upg:{target}:{key}:-1"),
+                   btn(f"{branch['title']}: {get_upgrade_level(target, key)}/{get_upgrade_max_level(key)}", "plr_noop"),
+                   btn("➕", f"plr_upg:{target}:{key}:1"))
+        kb.add(btn("🔙 Назад", f"plr_view:{target}"))
+        safe_edit_text(chat_id, mid, f"⚡ <b>ПРОКАЧКА</b> игрока <code>{target}</code>", kb)
+    elif action in ("plr_vip_menu", "plr_vipset"):
+        if action == "plr_vipset":
+            days = int(parts[2])
+            current = user_vip_promos.get(target, {}).get("expires_at")
+            user_vip.pop(target, None)
+            user_vip_promos.pop(target, None)
+            if days == 0:
+                user_vip[target] = True
+            elif days > 0:
+                start = current if current and current > now_msk() else now_msk()
+                user_vip_promos[target] = {"expires_at": start + timedelta(days=days)}
+            save_vip()
+            save_vip_promos()
+        answer()
+        kb.row(btn("+7 дней", f"plr_vipset:{target}:7"), btn("+30 дней", f"plr_vipset:{target}:30"))
+        kb.row(btn("♾ Навсегда", f"plr_vipset:{target}:0"), btn("🚫 Убрать VIP", f"plr_vipset:{target}:-1"))
+        kb.add(btn("📅 До даты", f"plr_vipdate:{target}"))
+        kb.add(btn("🔙 Назад", f"plr_view:{target}"))
+        safe_edit_text(chat_id, mid, f"⭐ <b>VIP</b> игрока <code>{target}</code>\nСейчас: {get_vip_expiry_text(target) if has_active_vip(target) else 'нет'}", kb)
+    elif action == "plr_vipdate":
+        answer()
+        set_state(uid, S.PLAYER_WAITING_VALUE, plr_target=target, plr_field="vip_date")
+        bot.send_message(chat_id, "📅 Пришли дату окончания VIP в формате ДД.ММ.ГГГГ. Отмена: /cancel")
+    elif action == "plr_reset_cd":
+        user_cooldowns.pop(target, None)
+        save_user_cooldowns()
+        answer("✅ КД сброшен, карту можно получить сразу")
+    elif action == "plr_reset_bonus":
+        user_bonus.pop(target, None)
+        save_bonus()
+        answer("✅ Бонус снова доступен")
+    elif action == "plr_export":
+        answer()
+        data = {"id": target, "coins": user_coins.get(target, 0), "exp": user_exp.get(target, 0), "cards": user_cards.get(target, []),
+                "upgrades": user_upgrades.get(target, {}), "vip": has_active_vip(target), "winter": winter_player(target)}
+        buf = io.BytesIO(json.dumps(data, ensure_ascii=False, indent=2, default=str).encode("utf-8"))
+        buf.name = f"player_{target}.json"
+        bot.send_document(chat_id, buf)
+    else:
+        answer()
+        set_state(uid, "plr_extra", target=target, field=action)
+        prompt = {"plr_set_cd": "Через сколько минут игрок сможет получить карту?", "plr_set_nick": "Новый ник для рейтинга («-» убирает):",
+                  "plr_fine": "Сколько монет списать?"}[action]
+        bot.send_message(chat_id, prompt + "\nОтмена: /cancel")
+
+
+@bot.message_handler(func=check_state("plr_extra"))
+def plr_extra_value(message):
+    uid, raw = message.from_user.id, (message.text or "").strip()
+    data = get_state_data(uid)
+    target, field = data.get("target"), data.get("field")
+    if not is_admin(uid) or not target or not raw or raw.startswith("/"):
+        clear_state(uid)
+        bot.reply_to(message, "Отменено.")
+        return
+    if field == "plr_set_nick":
+        record = dict(player_names.get(str(target)) or {})
+        record["custom"] = "" if raw == "-" else raw[:32]
+        player_names[str(target)] = record
+        save_player_names()
+        done = "✅ Ник обновлён"
+    elif not raw.isdigit():
+        bot.reply_to(message, "Нужно целое число. Ещё раз или /cancel")
+        return
+    elif field == "plr_fine":
+        user_coins[target] = max(0, user_coins.get(target, 0) - int(raw))
+        save_coins()
+        done = f"💸 Списано {int(raw):,} монет"
+    else:
+        cooldown = get_cooldown_for_user(target)
+        user_cooldowns[target] = now_msk() - timedelta(seconds=max(0, cooldown - int(raw) * 60))
+        save_user_cooldowns()
+        done = f"⏱ Следующая карта через {min(int(raw), cooldown // 60)} мин"
+    clear_state(uid)
+    bot.reply_to(message, done)
+    show_player_menu(message.chat.id, target)
+
+
 class S:
     ADD_CARD_NAME = "add_card_name"
     ADD_CARD_RARITY = "add_card_rarity"
@@ -3727,7 +3985,7 @@ def _winter_defaults() -> dict:
         "settings": {
             # Все зимние механики выключены до ручного запуска администратором.
             "event_enabled": False,
-            "boss_enabled": False, "snowballs_enabled": False,
+            "boss_enabled": False, "pumpkin_enabled": False, "snowballs_enabled": False,
             "mandarins_enabled": False, "tree_enabled": False,
             "upgrades_enabled": False,
             "snowball_rating": False, "mandarin_rating": False,
@@ -3815,20 +4073,20 @@ def winter_boss_markup():
 
 
 def winter_start_boss(manual: bool = False) -> bool:
-    if not winter_enabled("boss_enabled"):
+    if not winter_enabled("pumpkin_enabled"):
         return False
     if winter_data.get("boss"):
         return False
     now = now_msk()
-    winter_data["boss"] = {"hp": 500000, "max_hp": 500000,
+    winter_data["boss"] = {"hp": 250000, "max_hp": 250000,
                             "ends_at": (now + timedelta(minutes=3)).timestamp(),
-                            "damage": {}, "throws": {}, "name": "❄️ Ледяной хранитель"}
+                            "damage": {}, "throws": {}, "name": "🎃 Снежная тыква"}
     # Следующий автоматический запуск — через 30 минут от текущего старта.
     # Ручной запуск администратора также сбрасывает этот таймер.
     winter_data["next_boss_at"] = (now + timedelta(minutes=30)).timestamp()
     save_winter()
-    text = get_text("winter_boss_announce")
-    winter_broadcast(text, winter_data.get("boss_photo"), winter_boss_markup())
+    text = get_text("winter_pumpkin_announce")
+    winter_broadcast(text, winter_data.get("pumpkin_photo"), winter_boss_markup())
     return True
 
 
@@ -3886,7 +4144,7 @@ def winter_loop() -> None:
     while True:
         try:
             time.sleep(2)
-            if not winter_enabled("boss_enabled"):
+            if not winter_enabled("pumpkin_enabled"):
                 if winter_data.get("boss"):
                     winter_data["boss"] = None
                     save_winter()
@@ -3934,7 +4192,7 @@ def winter_command(message):
 
 
 def winter_throw(user_id: int, chat_id: int, call_id: str = None):
-    if not winter_enabled_for("boss_enabled", user_id):
+    if not winter_enabled_for("pumpkin_enabled", user_id):
         if call_id: bot.answer_callback_query(call_id, get_text("winter_boss_disabled"), show_alert=True)
         return
     if not winter_enabled_for("snowballs_enabled", user_id):
@@ -4090,14 +4348,14 @@ def adm_winter_menu(call):
     if not is_admin(call.from_user.id): bot.answer_callback_query(call.id); return
     bot.answer_callback_query(call.id)
     st = winter_data.setdefault("settings", _winter_defaults()["settings"].copy())
-    labels = [("event_enabled","❄️ Все зимние механики"),("snowballs_enabled","☃️ Валюта снежков"),("mandarins_enabled","🍊 Валюта мандаринок"),("boss_enabled","👑 Босс"),("upgrades_enabled","⚒ Зимний апгрейд"),("snowball_rating","🏆 Рейтинг снежков"),("mandarin_rating","🏆 Рейтинг мандаринок"),("tree_enabled","🎄 Ёлка")]
+    labels = [("event_enabled","❄️ Все зимние механики"),("snowballs_enabled","☃️ Валюта снежков"),("mandarins_enabled","🍊 Валюта мандаринок"),("pumpkin_enabled","🎃 Снежная тыква"),("upgrades_enabled","⚒ Зимний апгрейд"),("snowball_rating","🏆 Рейтинг снежков"),("mandarin_rating","🏆 Рейтинг мандаринок"),("tree_enabled","🎄 Ёлка")]
     markup = InlineKeyboardMarkup()
     for key,label in labels:
         markup.add(InlineKeyboardButton(text=("✅ " if st.get(key,True) else "❌ ")+label, callback_data="adm_winter_toggle:"+key))
     markup.add(InlineKeyboardButton(text="🚀 Запустить босса сейчас", callback_data="adm_winter_start_boss"))
     markup.add(InlineKeyboardButton(text="💰 Цены зимних улучшений", callback_data="adm_winter_prices"))
     markup.add(InlineKeyboardButton(text="✖️ Множители ёлки и мандаринок", callback_data="adm_winter_multipliers"))
-    markup.add(InlineKeyboardButton(text="🖼 Фото босса", callback_data="adm_winter_photo:boss"))
+    markup.add(InlineKeyboardButton(text="🖼 Фото тыквы", callback_data="adm_winter_photo:boss"))
     markup.add(InlineKeyboardButton(text="🎄 Фото уровней ёлки", callback_data="adm_winter_tree_photos"))
     markup.add(InlineKeyboardButton(text="🔙 Назад", callback_data="adm_features"))
     text = get_text("winter_mechanics_header")
@@ -4109,7 +4367,7 @@ def adm_winter_start_boss(call):
     if not is_admin(call.from_user.id):
         bot.answer_callback_query(call.id)
         return
-    if not winter_enabled("boss_enabled"):
+    if not winter_enabled("pumpkin_enabled"):
         bot.answer_callback_query(
             call.id,
             "Сначала включите зимнее событие и механику босса.",
@@ -4244,7 +4502,7 @@ def adm_winter_photo_receive(message):
         bot.reply_to(message, get_text("winter_photo_read_error")); return
     file_id = message.photo[-1].file_id
     if target == "boss":
-        winter_data["boss_photo"] = file_id
+        winter_data["pumpkin_photo"] = file_id
         done = get_text("winter_photo_saved_boss")
     elif target == "tree":
         level = int(state.get("level", 1))
@@ -5583,7 +5841,7 @@ def _get_user_display_short(uid: int) -> str:
     name_fresh = (old.get("display_name_version") == 2 and bool(old.get("name")) and now_ts - float(old.get("checked_at", 0)) < PLAYER_NAME_CACHE_SECONDS)
     avatar_fresh = "avatar_checked_at" in old and now_ts - float(old.get("avatar_checked_at", 0)) < PLAYER_AVATAR_CACHE_SECONDS
     if name_fresh and avatar_fresh:
-        return str(old["name"])
+        return str(old.get("custom") or old["name"])
 
     record = dict(old)
     if name_fresh:
@@ -5609,7 +5867,7 @@ def _get_user_display_short(uid: int) -> str:
     if record != old:
         player_names[key] = record
         _player_names_dirty = True
-    return display_name
+    return str(record.get("custom") or display_name)
 
 
 def refresh_leaderboard_names() -> None:
@@ -7640,6 +7898,8 @@ def show_player_menu(chat_id: int, target_id: int, message_id: int = None):
         InlineKeyboardButton(text="💸 Штраф", callback_data=f"plr_fine:{target_id}"),
         InlineKeyboardButton(text="📦 Очистить инвентарь", callback_data=f"plr_clear_inv:{target_id}")
     )
+    markup.add(InlineKeyboardButton(text="❄️ Снежинки", callback_data=f"plr_field:{target_id}:snowballs"),
+               InlineKeyboardButton(text="🍊 Мандаринки", callback_data=f"plr_field:{target_id}:mandarins"))
     markup.add(InlineKeyboardButton(text="📜 История", callback_data=f"plr_hist:{target_id}"))
     markup.add(InlineKeyboardButton(text="🧹 Очистить игрока", callback_data=f"plr_wipe:{target_id}"))
     markup.add(InlineKeyboardButton(text="🗑 УДАЛИТЬ ВЕЗДЕ", callback_data=f"plr_delete:{target_id}"))
@@ -7666,14 +7926,15 @@ def plr_field_start(call):
         bot.send_message(call.message.chat.id, "❌ Ошибка")
         return
 
-    if field not in ("coins", "exp"):
+    if field not in ("coins", "exp", "snowballs", "mandarins"):
         bot.send_message(call.message.chat.id, "❌ Неверное поле")
         return
 
     set_state(call.from_user.id, S.PLAYER_WAITING_VALUE, plr_target=target_id, plr_field=field)
     
-    cur_val = user_coins.get(target_id, 0) if field == "coins" else user_exp.get(target_id, 0)
-    label = "💸 Монеты" if field == "coins" else "💎 Опыт"
+    cur_val = (user_coins.get(target_id, 0) if field == "coins" else user_exp.get(target_id, 0) if field == "exp"
+               else winter_player(target_id).get(field, 0))
+    label = {"coins": "💸 Монеты", "exp": "💎 Опыт", "snowballs": "❄️ Снежинки", "mandarins": "🍊 Мандаринки"}[field]
     
     bot.send_message(call.message.chat.id,
         f"{label}\n"
@@ -7803,6 +8064,10 @@ def plr_value_input(message):
         user_exp[target_id] = val
         save_exp()
         label = "💎 Опыт"
+    elif field in ("snowballs", "mandarins"):
+        winter_player(target_id)[field] = val
+        save_winter()
+        label = "❄️ Снежинки" if field == "snowballs" else "🍊 Мандаринки"
     else:
         clear_state(message.from_user.id)
         bot.reply_to(message, "❌ Неизвестное поле.")
@@ -8334,6 +8599,13 @@ def promo_user_command(message):
             user_exp[user_id] = user_exp.get(user_id, 0) + exp
             save_exp()
 
+        snow, mand = int(promo.get("snowballs", 0) or 0), int(promo.get("mandarins", 0) or 0)
+        if snow or mand:
+            wp = winter_player(user_id)
+            wp["snowballs"] += snow
+            wp["mandarins"] += mand
+            save_winter()
+
         given_cards = []
         for c in cards_to_give:
             if c and c in cards_db:
@@ -8369,6 +8641,10 @@ def promo_user_command(message):
             lines.append(f"  💸 <b>+{coins:,}</b> монеток")
         if exp > 0:
             lines.append(f"  💎 <b>+{exp:,}</b> опыта")
+        if snow > 0:
+            lines.append(f"  ❄️ <b>+{snow:,}</b> снежинок")
+        if mand > 0:
+            lines.append(f"  🍊 <b>+{mand:,}</b> мандаринок")
         for c in given_cards:
             rarity = get_card_rarity(c)
             emoji = (get_rarity(rarity) or {}).get("emoji", "⚪")
@@ -8418,7 +8694,7 @@ def adm_promo_menu(call):
     bot.answer_callback_query(call.id)
 
     markup = InlineKeyboardMarkup()
-    markup.add(InlineKeyboardButton(text="➕ Создать промо", callback_data="adm_promo_create"))
+    markup.add(InlineKeyboardButton(text="➕ Создать промо", callback_data="pb:new"))
     markup.add(InlineKeyboardButton(text="📊 Статистика", callback_data="adm_promo_stats"))
     markup.add(InlineKeyboardButton(text="📝 Редактор", callback_data="adm_promo_editor"))
     markup.add(InlineKeyboardButton(text="🗑 Удалить", callback_data="adm_promo_delete"))
@@ -11548,11 +11824,15 @@ FEATURE_LABELS = {
     "fines": "💸 Штрафы",
     "auction": "🏛 Аукцион",
     "daily_reward": "❄️ Ежедневная награда",
+    "game_roulette": "🎡 Деп: Рулетка",
+    "game_wheel": "🎯 Деп: Колесо",
     "game_casino": "🎰 Казино (/casino)",
     "game_dice": "🎲 Кости (/dice)",
     "game_mines": "⛏ Шахта (/mines)",
     "game_dealer": "🃏 Дилер (/dealer)",
     "game_coin": "🪙 Монетка (/coin)",
+    "game_roulette": "🎡 Рулетка (/roulette)",
+    "game_wheel": "🎯 Колесо фортуны (/wheel)",
 }
 
 
@@ -14133,6 +14413,10 @@ _used_choice_msgs: set = set()    # защита от двойного нажа�
 ANIM_DELAY = 3.6
 
 GAMES = {
+    "roulette": {"icon": "🎡", "name": "Рулетка", "cmd": "/roulette 100 красное", "word": "рулетка 100 красное",
+                 "desc": "Красное и чёрное платят x2, зеро x36."},
+    "wheel": {"icon": "🎯", "name": "Колесо фортуны", "cmd": "/wheel 100", "word": "колесо 100",
+              "desc": "Крути колесо: от x0 до x10."},
     "casino": {"icon": "🎰", "name": "Казино", "cmd": "/casino 100", "word": "казино 100",
                "desc": "Крутишь три барабана. 777 — джекпот, три одинаковых — крупный выигрыш, пара — небольшой."},
     "dice":   {"icon": "🎲", "name": "Кости", "cmd": "/dice 100 6", "word": "кости 100 6",
@@ -14148,6 +14432,9 @@ GAMES = {
 # (ключ, подпись, минимум, максимум, целое?)
 _BET_PARAMS = [("min_bet", "Мин. ставка", 1, 10**9, True), ("max_bet", "Макс. ставка", 1, 10**9, True)]
 GAME_PARAMS = {
+    "roulette": [("zero_chance", "Шанс зеро, %", 0, 100, False), ("color_mult", "Множитель цвета", 0, 1000, False),
+                 ("zero_mult", "Множитель зеро", 0, 1000, False)],
+    "wheel": [(f"x{k}_chance", f"Шанс x{v}, %", 0, 100, False) for k, v in (("05", "0.5"), ("15", "1.5"), ("2", "2"), ("5", "5"), ("10", "10"))],
     "casino": [("jackpot_chance", "Шанс 777, %", 0, 100, False), ("triple_chance", "Шанс трёх, %", 0, 100, False),
                ("pair_chance", "Шанс пары, %", 0, 100, False), ("jackpot_mult", "Множитель 777", 0, 1000, False),
                ("triple_mult", "Множитель трёх", 0, 1000, False), ("pair_mult", "Множитель пары", 0, 1000, False)],
@@ -14613,6 +14900,21 @@ def play_instant(chat_id: int, user, game: str, bet: int, choice=None, reply_to=
                 value, mult, title = _roll_dice(choice)
                 shown = f"Твоё число: <b>{choice}</b> · Выпало: <b>{value}</b>"
                 frames_fn = lambda: _dice_frames(value)
+            elif game == "roulette":
+                cfg = gcfg("roulette")
+                color = "zero" if random.random() * 100 < cfg["zero_chance"] else random.choice(("red", "black"))
+                mult = (cfg["zero_mult"] if color == "zero" else cfg["color_mult"]) if color == choice else 0
+                names = {"red": "🔴 красное", "black": "⚫ чёрное", "zero": "🟢 зеро"}
+                shown = f"Ставка: {names[choice]} · Выпало: <b>{names[color]}</b>"
+                title = "🎉 Угадал" if mult else "💨 Не угадал"
+                place = random.choice([i for i, (_, c) in enumerate(ROULETTE) if c == ROULETTE_COLORS[color]])
+                frames_fn = lambda: _wheel_frames(ROULETTE, place, bool(mult))
+            elif game == "wheel":
+                mult = _roll_wheel()
+                shown = f"Сектор: <b>x{mult:g}</b>"
+                title = "🎉 Выигрыш" if mult > 1 else "💨 Не повезло" if not mult else "↩️ Часть ставки вернулась"
+                place = random.choice([i for i, (label, _) in enumerate(WHEEL) if label == f"x{mult:g}"])
+                frames_fn = lambda: _wheel_frames(WHEEL, place, mult > 1)
             else:
                 cfg = gcfg("coin")
                 won = random.random() * 100 < cfg["win_chance"]
@@ -14637,6 +14939,44 @@ def play_instant(chat_id: int, user, game: str, bet: int, choice=None, reply_to=
 
 
 # ---------- Шахта ----------
+
+ROULETTE_COLORS = {"red": (196, 30, 52), "black": (30, 26, 36), "zero": (26, 140, 70)}
+ROULETTE = [("0", ROULETTE_COLORS["zero"])] + [(str(n), ROULETTE_COLORS["red" if n % 2 else "black"]) for n in range(1, 13)]
+WHEEL = [(f"x{m:g}", color) for m, color in zip((10, 0, 0.5, 1.5, 0, 2, 0.5, 0, 1.5, 5, 0, 0.5),
+         ((250, 186, 30), (60, 50, 80), (70, 110, 220), (40, 160, 90), (60, 50, 80), (200, 60, 200),
+          (70, 110, 220), (60, 50, 80), (40, 160, 90), (220, 50, 60), (60, 50, 80), (70, 110, 220)))]
+
+
+def _roll_wheel() -> float:
+    cfg, roll, total = gcfg("wheel"), random.random() * 100, 0.0
+    for key, mult in (("x10", 10), ("x5", 5), ("x2", 2), ("x15", 1.5), ("x05", 0.5)):
+        total += cfg[f"{key}_chance"]
+        if roll < total:
+            return mult
+    return 0
+
+
+def _wheel_frames(segments: list, landing: int, win: bool):
+    from PIL import ImageFont
+    step, frames = 360 / len(segments), []
+    font = ImageFont.load_default(size=17)
+    final = 360 * 4 - (landing * step + step / 2)
+    for f in range(48):
+        t = min(1.0, f / 40)
+        turn = final * (1 - (1 - t) ** 3)
+        img, d = _stage(f, party=win and t >= 1)
+        box = (106, 62, 314, 270)
+        d.ellipse((box[0] - 6, box[1] - 6, box[2] + 6, box[3] + 6), fill=(255, 214, 92))
+        for i, (label, color) in enumerate(segments):
+            start = i * step + turn - 90
+            d.pieslice(box, start, start + step, fill=color, outline=(255, 232, 160))
+            angle = math.radians(start + step / 2)
+            d.text((210 + 80 * math.cos(angle), 166 + 80 * math.sin(angle)), label, font=font, anchor="mm", fill=(255, 255, 255))
+        d.ellipse((190, 146, 230, 186), fill=(255, 214, 92), outline=(120, 70, 10), width=4)
+        d.polygon([(196, 50), (224, 50), (210, 80)], fill=(255, 255, 255), outline=(160, 20, 40))
+        frames.append(img)
+    return frames
+
 
 def _mines_mult(bombs: int, opened: int) -> float:
     cfg = gcfg("mines")
@@ -14845,6 +15185,8 @@ def _choice_keyboard(game: str, uid: int, bet: int) -> InlineKeyboardMarkup:
         options = [(f"🎲 {n}", n) for n in range(1, 7)]
     elif game == "mines":
         options = [(f"💣 {n}", n) for n in range(5, 11)]
+    elif game == "roulette":
+        options = [("🔴 Красное", "red"), ("⚫ Чёрное", "black"), ("🟢 Зеро", "zero")]
     else:
         options = [("🦅 Орёл", "heads"), ("1️⃣ Решка", "tails")]
     kb.add(*[InlineKeyboardButton(t, callback_data=f"g:c:{uid}:{game}:{bet}:{v}") for t, v in options])
@@ -14853,6 +15195,8 @@ def _choice_keyboard(game: str, uid: int, bet: int) -> InlineKeyboardMarkup:
 
 def _parse_choice(game: str, raw: str):
     raw = raw.lower().replace("ё", "е")
+    if game == "roulette":
+        return {"красное": "red", "red": "red", "черное": "black", "black": "black", "зеро": "zero", "zero": "zero", "0": "zero"}.get(raw)
     if game == "coin":
         return {"орел": "heads", "heads": "heads", "решка": "tails", "tails": "tails"}.get(raw)
     if raw.isdigit():
@@ -14889,27 +15233,27 @@ def _handle_game_message(message, game: str) -> None:
         return
     bet = int(parts[1])
     choice = _parse_choice(game, parts[2]) if len(parts) > 2 else None
-    if game in ("dice", "mines", "coin") and choice is None:
+    if game in ("dice", "mines", "coin", "roulette") and choice is None:
         error = _check_bet(uid, game, bet)
         if error:
             bot.reply_to(message, error)
             return
-        question = {"dice": "На какое число ставишь?", "mines": "Сколько бомб?", "coin": "Орёл или решка?"}[game]
+        question = {"roulette": "Красное, чёрное или зеро?", "dice": "На какое число ставишь?", "mines": "Сколько бомб?", "coin": "Орёл или решка?"}[game]
         bot.reply_to(message, f"{g['icon']} Ставка <b>{bet}</b>. {question}",
                      reply_markup=_choice_keyboard(game, uid, bet))
         return
     _run_game(message.chat.id, message.from_user, game, bet, choice, message.message_id)
 
 
-@bot.message_handler(commands=['casino', 'dice', 'mines', 'dealer', 'coin'])
+@bot.message_handler(commands=['casino', 'dice', 'mines', 'dealer', 'coin', 'roulette', 'wheel'])
 def game_command(message):
     game = message.text.split()[0][1:].split("@")[0].lower()
     _handle_game_message(message, game)
 
 
-_GAME_WORDS = {"казино": "casino", "кости": "dice", "шахта": "mines", "дилер": "dealer", "монетка": "coin"}
+_GAME_WORDS = {"рулетка": "roulette", "колесо": "wheel", "казино": "casino", "кости": "dice", "шахта": "mines", "дилер": "dealer", "монетка": "coin"}
 # только «слово + ставка», чтобы бот не отвечал на обычные разговоры
-_GAME_TEXT_RE = re.compile(r"^\s*(казино|кости|шахта|дилер|монетка)\s+\d+(\s+\S+)?\s*$", re.IGNORECASE)
+_GAME_TEXT_RE = re.compile(r"^\s*(казино|кости|шахта|дилер|монетка|рулетка|колесо)\s+\d+(\s+\S+)?\s*$", re.IGNORECASE)
 
 
 @bot.message_handler(func=lambda m: bool(m.text) and bool(_GAME_TEXT_RE.match(m.text)))
@@ -14975,6 +15319,10 @@ def _odds_text(game: str) -> str:
         return (f"Нужно больше {n(c['min_score'])}, дилер берёт до {n(c['dealer_stand'])}\n"
                 f"Победа x{n(c['win_mult'])}, 21 с двух карт x{n(c['blackjack_mult'])}\n"
                 f"Удача (шанс заменить карту с перебором): ты {n(c['player_luck'])}%, дилер {n(c['dealer_luck'])}%")
+    if game == "roulette":
+        return f"Зеро: {n(c['zero_chance'])}% → x{n(c['zero_mult'])}\nКрасное или чёрное → x{n(c['color_mult'])}"
+    if game == "wheel":
+        return " · ".join(f"x{v}: {n(c[f'x{k}_chance'])}%" for k, v in (("05", "0.5"), ("15", "1.5"), ("2", "2"), ("5", "5"), ("10", "10")))
     return f"Шанс выигрыша {n(c['win_chance'])}% → x{n(c['win_mult'])}"
 
 
@@ -15004,6 +15352,10 @@ def _rtp_text(game: str) -> str:
                     c["mid_chance"] * c["jackpot_mult"] + 2 * c["near_chance"] * c["near_mult"])
     elif game == "coin":
         value = c["win_chance"] * c["win_mult"]
+    elif game == "roulette":
+        value = max((100 - c["zero_chance"]) / 2 * c["color_mult"], c["zero_chance"] * c["zero_mult"])
+    elif game == "wheel":
+        value = sum(c[f"x{k}_chance"] * v for k, v in (("05", 0.5), ("15", 1.5), ("2", 2), ("5", 5), ("10", 10)))
     elif game == "mines":
         value = c["rtp"]
     else:
@@ -15359,6 +15711,7 @@ def main():
     _migrate_countries()
     threading.Thread(target=_world, name="map-warmup", daemon=True).start()
     threading.Thread(target=_attack_loop, name="country-attacks", daemon=True).start()
+    threading.Thread(target=_web_loop, name="web-commands", daemon=True).start()
     if __import__("hashlib").md5(settings.get("texts", {}).get("help", "").encode()).hexdigest() == "7e49c95ff24c456cfb1a6bf7d98afbde":
         settings["texts"]["help"] = _default_texts()["help"]
         save_settings()
