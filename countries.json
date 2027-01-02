@@ -52,18 +52,29 @@
     "ideology": "dem",
     "ruler": "@KAKASKI_0002",
     "date": "2 января 2027",
-    "coins": 5000,
+    "coins": 3000,
     "resources": 100,
     "pop": 5,
-    "buildings": {},
+    "buildings": {
+      "farm": 2
+    },
     "army": {},
     "regions": [
       "sa-4"
     ],
     "pending": [
-      0,
-      0
+      0.23410591983960732,
+      0.005952825546264648
     ],
-    "updated": 1798907348.6056385
+    "updated": 1798907394.4282622,
+    "dynasty": {
+      "n": 1,
+      "trait": 2,
+      "born": 1798907349.459809,
+      "age": 26,
+      "life": 76,
+      "event": 2,
+      "next": 0
+    }
   }
 }
