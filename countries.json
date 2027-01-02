@@ -5,7 +5,7 @@
     "ideology": "fas",
     "ruler": "@BlockDavidYT",
     "date": "27 декабря 2026",
-    "coins": 15773,
+    "coins": 16573,
     "resources": 2257,
     "pop": 30,
     "buildings": {
@@ -56,17 +56,7 @@
     },
     "happy": -5,
     "spy_at": 1798907476.9657252,
-    "convoys": [
-      {
-        "id": "1798908118",
-        "to": "8776787920",
-        "res": 100,
-        "escort": false,
-        "start": 1798908118.8855898,
-        "end": 1798908418.88559,
-        "chat": -1003642456042
-      }
-    ]
+    "convoys": []
   },
   "6396674566": {
     "name": "ТААККС4",
@@ -151,7 +141,7 @@
     "ruler": "@NestorMVGOFFICIAL",
     "date": "2 января 2027",
     "coins": 13,
-    "resources": 25,
+    "resources": 125,
     "pop": 10,
     "buildings": {
       "house": 1,
