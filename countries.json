@@ -261,7 +261,7 @@
     }
   },
   "7743321752": {
-    "name": "Тамарац",
+    "name": "Тамарау",
     "flag": "AgACAgIAAyEFAATZG3fqAAJ6WWs5LpxrzewCnzdql6YFjuNRfSGTAAKtI2sbRp_ISaGWXoaXNBMvAQADAgADeAADPQQ",
     "ideology": "dem",
     "ruler": "@Oda_KolaYT",
@@ -287,7 +287,8 @@
       "life": 84,
       "event": 4,
       "next": 0
-    }
+    },
+    "edited_at": 1798910716.3007493
   },
   "8249414322": {
     "name": "Великая Мордовия",
