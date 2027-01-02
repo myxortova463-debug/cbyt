@@ -5,7 +5,7 @@
     "ideology": "fas",
     "ruler": "@BlockDavidYT",
     "date": "27 декабря 2026",
-    "coins": 3489,
+    "coins": 489,
     "resources": 1925,
     "pop": 30,
     "buildings": {
@@ -45,10 +45,10 @@
       "sa-8"
     ],
     "pending": [
-      4.621932831064521,
-      1.1947313248780063
+      17.196024804274963,
+      2.1039939615395356
     ],
-    "updated": 1798911891.6682365,
+    "updated": 1798911932.9983563,
     "era": 2,
     "edited_at": 1798486690.2134843,
     "attacks": [],
@@ -75,7 +75,9 @@
       "11": "saw",
       "10": "saw",
       "17": "mine",
-      "24": "mine"
+      "24": "mine",
+      "25": "mine",
+      "19": "mine"
     },
     "happy": -10,
     "spy_at": 1798911208.360494,
@@ -172,7 +174,7 @@
     "ideology": "mon",
     "ruler": "@NestorMVGOFFICIAL",
     "date": "2 января 2027",
-    "coins": 87,
+    "coins": 3087,
     "resources": 294,
     "pop": 10,
     "buildings": {
