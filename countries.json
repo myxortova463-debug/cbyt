@@ -5,8 +5,8 @@
     "ideology": "fas",
     "ruler": "@BlockDavidYT",
     "date": "27 декабря 2026",
-    "coins": 29873,
-    "resources": 2612,
+    "coins": 24773,
+    "resources": 2357,
     "pop": 15,
     "buildings": {
       "saw": 3,
@@ -14,9 +14,9 @@
       "house": 2
     },
     "army": {
-      "inf": 5,
-      "veh": 1,
-      "navy": 1
+      "inf": 10,
+      "veh": 3,
+      "navy": 5
     },
     "regions": [
       "na-16",
@@ -24,10 +24,10 @@
       "na-3"
     ],
     "pending": [
-      108.90719966292349,
-      8.230756954683196
+      110.96204869945812,
+      8.390863942113187
     ],
-    "updated": 1798907752.5089066,
+    "updated": 1798907783.3316422,
     "era": 2,
     "edited_at": 1798486690.2134843,
     "attacks": [],
@@ -118,24 +118,24 @@
     "ideology": "mon",
     "ruler": "@NestorMVGOFFICIAL",
     "date": "2 января 2027",
-    "coins": 3200,
-    "resources": 85,
+    "coins": 3000,
+    "resources": 75,
     "pop": 10,
     "buildings": {
       "house": 1,
       "farm": 1
     },
     "army": {
-      "inf": 3
+      "inf": 5
     },
     "regions": [
       "na-19"
     ],
     "pending": [
-      2.2929473937286278,
-      0.11139724230766297
+      2.4390991470717727,
+      0.11869418859481812
     ],
-    "updated": 1798907756.6273887,
+    "updated": 1798907763.924335,
     "dynasty": {
       "n": 1,
       "trait": 4,
