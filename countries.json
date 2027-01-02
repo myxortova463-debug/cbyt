@@ -45,5 +45,25 @@
       "16": "mine"
     },
     "happy": 0
+  },
+  "6396674566": {
+    "name": "ТААККС4",
+    "flag": "AgACAgIAAxkBAAIYS2s5JdJDOqjUGj9ZablYiViyCE3WAAIRLmsbPP_ISb7yLoJoufuSAQADAgADeQADPQQ",
+    "ideology": "dem",
+    "ruler": "@KAKASKI_0002",
+    "date": "2 января 2027",
+    "coins": 5000,
+    "resources": 100,
+    "pop": 5,
+    "buildings": {},
+    "army": {},
+    "regions": [
+      "sa-4"
+    ],
+    "pending": [
+      0,
+      0
+    ],
+    "updated": 1798907348.6056385
   }
 }
