@@ -479,11 +479,12 @@
     "ideology": "com",
     "ruler": "@Kyrgy_zstan",
     "date": "2 января 2027",
-    "coins": 3000,
+    "coins": 2000,
     "resources": 25,
     "pop": 10,
     "buildings": {
-      "house": 1
+      "house": 1,
+      "farm": 1
     },
     "army": {
       "inf": 15
@@ -492,10 +493,10 @@
       "eu-5"
     ],
     "pending": [
-      0.19585230535268783,
+      0.19940438982248304,
       0.0
     ],
-    "updated": 1798912869.770278,
+    "updated": 1798912871.6155167,
     "dynasty": {
       "n": 1,
       "trait": 3,
