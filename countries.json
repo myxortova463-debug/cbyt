@@ -309,6 +309,16 @@
     "truce": {
       "8965373170": 1798997981.76149,
       "7516644079": 1798998787.546662
+    },
+    "war": {
+      "foe": "5294459475",
+      "round": 0,
+      "score": [
+        0,
+        0
+      ],
+      "next": 1798912857.490072,
+      "chat": -1003642456042
     }
   },
   "8249414322": {
@@ -451,6 +461,35 @@
     "truce": {
       "8776787920": 1798997311.2268333,
       "7743321752": 1798998787.546662
+    }
+  },
+  "5294459475": {
+    "name": "Мир котости",
+    "flag": "AgACAgIAAyEFAATZG3fqAAJ71Ws5Orwc-YK2NkVg1sNIddittoq1AAJOImsbp33ASUIG8UgP9KEeAQADAgADeQADPQQ",
+    "ideology": "com",
+    "ruler": "@Kyrgy_zstan",
+    "date": "2 января 2027",
+    "coins": 5000,
+    "resources": 100,
+    "pop": 5,
+    "buildings": {},
+    "army": {},
+    "regions": [
+      "eu-5"
+    ],
+    "pending": [
+      0,
+      0
+    ],
+    "updated": 1798912727.3322377,
+    "dynasty": {
+      "n": 1,
+      "trait": 3,
+      "born": 1798912727.9111311,
+      "age": 24,
+      "life": 65,
+      "event": 5,
+      "next": 0
     }
   }
 }
