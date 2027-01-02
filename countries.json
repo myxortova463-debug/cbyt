@@ -24,10 +24,10 @@
       "na-3"
     ],
     "pending": [
-      90.53765173951751,
-      6.7994630123178155
+      95.27888753612802,
+      7.168884301470385
     ],
-    "updated": 1798907476.9656878,
+    "updated": 1798907548.0842247,
     "era": 2,
     "edited_at": 1798486690.2134843,
     "attacks": [],
@@ -81,7 +81,7 @@
   },
   "8965373170": {
     "name": "Состав гев",
-    "flag": "",
+    "flag": "AgACAgIAAyEFAATZG3fqAAJ5VWs5Jnfn9qbqyIzSQo7oRh-26Z3fAAKHKWsbwnTJSVNQ7_sxPzN6AQADAgADeQADPQQ",
     "ideology": "com",
     "ruler": "@USSSR8000",
     "date": "2 января 2027",
@@ -97,6 +97,16 @@
       0,
       0
     ],
-    "updated": 1798907488.4911647
+    "updated": 1798907488.4911647,
+    "dynasty": {
+      "n": 1,
+      "trait": 0,
+      "born": 1798907488.919507,
+      "age": 28,
+      "life": 81,
+      "event": 4,
+      "next": 0
+    },
+    "edited_at": 1798907527.438654
   }
 }
