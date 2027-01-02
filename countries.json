@@ -308,24 +308,24 @@
     "ideology": "dem",
     "ruler": "@Oda_KolaYT",
     "date": "2 января 2027",
-    "coins": 1051,
-    "resources": 72,
+    "coins": 751,
+    "resources": 57,
     "pop": 15,
     "buildings": {
       "house": 2,
       "farm": 1
     },
     "army": {
-      "inf": 1
+      "inf": 4
     },
     "regions": [
       "as-16"
     ],
     "pending": [
-      9.12707441115478,
-      1.189372858802478
+      10.03234995102981,
+      1.2183881004651391
     ],
-    "updated": 1798914695.1833394,
+    "updated": 1798914730.0016294,
     "dynasty": {
       "n": 1,
       "trait": 0,
@@ -510,10 +510,10 @@
       "eu-5"
     ],
     "pending": [
-      0.9617829762186589,
-      0.6113048055171963
+      1.2678338422220927,
+      0.630178387880325
     ],
-    "updated": 1798914695.9990659,
+    "updated": 1798914705.435857,
     "dynasty": {
       "n": 1,
       "trait": 3,
@@ -543,19 +543,21 @@
     "ideology": "mon",
     "ruler": "@bl1nx_x",
     "date": "2 января 2027",
-    "coins": 5000,
+    "coins": 0,
     "resources": 100,
     "pop": 5,
-    "buildings": {},
+    "buildings": {
+      "farm": 5
+    },
     "army": {},
     "regions": [
       "af-10"
     ],
     "pending": [
-      0,
-      0
+      1.5827091510593891,
+      0.017057122190793354
     ],
-    "updated": 1798914082.5066876,
+    "updated": 1798914721.9327686,
     "dynasty": {
       "n": 1,
       "trait": 3,
@@ -572,30 +574,33 @@
     "ideology": "rep",
     "ruler": "@Chink2",
     "date": "2 января 2027",
-    "coins": 4000,
-    "resources": 100,
-    "pop": 5,
+    "coins": 3900,
+    "resources": 95,
+    "pop": 8,
     "buildings": {},
-    "army": {},
+    "army": {
+      "inf": 1
+    },
     "regions": [
       "sa-13"
     ],
     "pending": [
-      0.306613702694575,
+      0.44714061906437075,
       0.0
     ],
-    "updated": 1798914631.5502656,
+    "updated": 1798914719.1514602,
     "dynasty": {
       "n": 1,
       "trait": 1,
       "born": 1798914440.7178698,
       "age": 23,
       "life": 75,
-      "event": 3,
-      "next": 0
+      "event": 5,
+      "next": 1798936319.15148
     },
     "truce": {
       "7743321752": 1799001031.550312
-    }
+    },
+    "happy": 12
   }
 }
