@@ -228,5 +228,34 @@
       "event": 0,
       "next": 0
     }
+  },
+  "7743321752": {
+    "name": "Тамарац",
+    "flag": "AgACAgIAAyEFAATZG3fqAAJ6WWs5LpxrzewCnzdql6YFjuNRfSGTAAKtI2sbRp_ISaGWXoaXNBMvAQADAgADeAADPQQ",
+    "ideology": "dem",
+    "ruler": "@Oda_KolaYT",
+    "date": "2 января 2027",
+    "coins": 3000,
+    "resources": 100,
+    "pop": 5,
+    "buildings": {},
+    "army": {},
+    "regions": [
+      "as-16"
+    ],
+    "pending": [
+      0,
+      0
+    ],
+    "updated": 1798909610.5495818,
+    "dynasty": {
+      "n": 1,
+      "trait": 0,
+      "born": 1798909611.155213,
+      "age": 21,
+      "life": 84,
+      "event": 4,
+      "next": 0
+    }
   }
 }
