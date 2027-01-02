@@ -267,10 +267,10 @@
       "af-12"
     ],
     "pending": [
-      0.27125416741106245,
+      0.33604247178799573,
       0.0
     ],
-    "updated": 1798910065.7740607,
+    "updated": 1798910103.5453799,
     "dynasty": {
       "n": 1,
       "trait": 3,
@@ -296,10 +296,10 @@
       "af-14"
     ],
     "pending": [
-      0,
-      0
+      0.03535172570910718,
+      0.0
     ],
-    "updated": 1798910077.8205311,
+    "updated": 1798910096.3319802,
     "dynasty": {
       "n": 1,
       "trait": 0,
@@ -307,6 +307,35 @@
       "age": 18,
       "life": 72,
       "event": 1,
+      "next": 0
+    }
+  },
+  "8072314855": {
+    "name": "СДЛЛ'''''''''",
+    "flag": "AgACAgIAAyEFAATZG3fqAAJ6m2s5MIl43jxMvYNafUdZX7PaT6A6AAKSI2sb906BSbYUaKltFDddAQADAgADeAADPQQ",
+    "ideology": "dem",
+    "ruler": "@Lev777777777777777777",
+    "date": "2 января 2027",
+    "coins": 5000,
+    "resources": 100,
+    "pop": 5,
+    "buildings": {},
+    "army": {},
+    "regions": [
+      "as-9"
+    ],
+    "pending": [
+      0,
+      0
+    ],
+    "updated": 1798910092.9268992,
+    "dynasty": {
+      "n": 1,
+      "trait": 4,
+      "born": 1798910093.2371268,
+      "age": 23,
+      "life": 67,
+      "event": 3,
       "next": 0
     }
   }
