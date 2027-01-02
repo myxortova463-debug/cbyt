@@ -85,21 +85,22 @@
     "ideology": "com",
     "ruler": "@USSSR8000",
     "date": "2 января 2027",
-    "coins": 4000,
+    "coins": 3500,
     "resources": 100,
-    "pop": 5,
+    "pop": 10,
     "buildings": {
-      "farm": 1
+      "farm": 1,
+      "house": 1
     },
     "army": {},
     "regions": [
       "sa-17"
     ],
     "pending": [
-      0.14095075825850167,
-      0.0
+      0.21937541988160875,
+      0.005059551000595093
     ],
-    "updated": 1798907589.9757106,
+    "updated": 1798907595.0352616,
     "dynasty": {
       "n": 1,
       "trait": 0,
@@ -110,5 +111,25 @@
       "next": 0
     },
     "edited_at": 1798907527.438654
+  },
+  "8776787920": {
+    "name": "Империя ГДР",
+    "flag": "AgACAgIAAyEFAATZG3fqAAJ5bms5Jtd6c-tvPg5GUMRK2m7Q6mVbAAJTKmsbYdSJSX-XPdGRP_ceAQADAgADeQADPQQ",
+    "ideology": "mon",
+    "ruler": "@NestorMVGOFFICIAL",
+    "date": "2 января 2027",
+    "coins": 5000,
+    "resources": 100,
+    "pop": 5,
+    "buildings": {},
+    "army": {},
+    "regions": [
+      "na-19"
+    ],
+    "pending": [
+      0,
+      0
+    ],
+    "updated": 1798907610.8052866
   }
 }
