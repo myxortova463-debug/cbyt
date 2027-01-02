@@ -410,7 +410,7 @@
   },
   "7516644079": {
     "name": "Империя белого",
-    "flag": "",
+    "flag": "AgACAgIAAyEFAATZG3fqAAJ61Ws5MYaCaGPuX7xP7moq0Q7t6hnOAAIVI2sbmIGoSO2KT7Ww4ibjAQADAgADeAADPQQ",
     "ideology": "com",
     "ruler": "@Beliskik",
     "date": "2 января 2027",
@@ -440,6 +440,7 @@
       "life": 64,
       "event": 3,
       "next": 0
-    }
+    },
+    "edited_at": 1798910342.5019069
   }
 }
