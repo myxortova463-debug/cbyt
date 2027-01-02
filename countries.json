@@ -172,8 +172,8 @@
     "ideology": "mon",
     "ruler": "@NestorMVGOFFICIAL",
     "date": "2 января 2027",
-    "coins": 58,
-    "resources": 292,
+    "coins": 87,
+    "resources": 294,
     "pop": 10,
     "buildings": {
       "house": 1,
@@ -198,10 +198,10 @@
       "na-13"
     ],
     "pending": [
-      28.117070689637398,
-      2.1080068295001992
+      0.7713652917616933,
+      0.18850125503540127
     ],
-    "updated": 1798911753.236976,
+    "updated": 1798911833.7314014,
     "dynasty": {
       "n": 1,
       "trait": 4,
@@ -266,24 +266,24 @@
     "ideology": "dem",
     "ruler": "@Oda_KolaYT",
     "date": "2 января 2027",
-    "coins": 474,
-    "resources": 95,
+    "coins": 74,
+    "resources": 75,
     "pop": 15,
     "buildings": {
       "house": 2,
       "farm": 1
     },
     "army": {
-      "inf": 1
+      "inf": 5
     },
     "regions": [
       "as-16"
     ],
     "pending": [
-      0.89758023762802,
-      0.7781711224714916
+      1.4487532365332019,
+      0.7958369237184525
     ],
-    "updated": 1798911801.7412558,
+    "updated": 1798911822.9402173,
     "dynasty": {
       "n": 1,
       "trait": 0,
