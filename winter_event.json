@@ -49,12 +49,12 @@
       "last_throw": 1797433751.623697
     },
     "5956091492": {
-      "snowballs": 455,
+      "snowballs": 456,
       "mandarins": 95000,
       "damage_level": 11,
       "mandarin_level": 2,
       "tree_level": 5,
-      "last_throw": 1798911995.698958
+      "last_throw": 1798913781.807806
     },
     "8890762352": {
       "snowballs": 39,
@@ -185,12 +185,12 @@
       "last_throw": 1798908477.539901
     },
     "7225615867": {
-      "snowballs": 155,
+      "snowballs": 157,
       "mandarins": 8085,
       "damage_level": 0,
       "mandarin_level": 0,
       "tree_level": 1,
-      "last_throw": 1798535888.16395
+      "last_throw": 1798913776.22345
     },
     "5254356292": {
       "snowballs": 6,
@@ -329,20 +329,20 @@
       "last_throw": 1797591988.686113
     },
     "5294459475": {
-      "snowballs": 67,
+      "snowballs": 70,
       "mandarins": 2300,
       "damage_level": 4,
       "mandarin_level": 0,
       "tree_level": 3,
-      "last_throw": 1798732031.098758
+      "last_throw": 1798913781.893205
     },
     "8805741665": {
-      "snowballs": 86,
+      "snowballs": 89,
       "mandarins": 9645,
       "damage_level": 0,
       "mandarin_level": 0,
       "tree_level": 1,
-      "last_throw": 1798733945.634882
+      "last_throw": 1798913782.681649
     },
     "8241424814": {
       "snowballs": 13,
@@ -545,12 +545,12 @@
       "last_throw": 1797767371.511406
     },
     "8380748172": {
-      "snowballs": 32,
+      "snowballs": 33,
       "mandarins": 5170,
       "damage_level": 0,
       "mandarin_level": 0,
       "tree_level": 1,
-      "last_throw": 1798697844.299917
+      "last_throw": 1798913771.758568
     },
     "7623972462": {
       "snowballs": 26,
@@ -985,8 +985,27 @@
       "last_throw": 1798908537.294946
     }
   },
-  "boss": null,
-  "next_boss_at": 1798913762.656388,
+  "boss": {
+    "hp": 228980,
+    "max_hp": 250000,
+    "ends_at": 1798913943.438561,
+    "damage": {
+      "5294459475": 480,
+      "8380748172": 10,
+      "7225615867": 20,
+      "8805741665": 30,
+      "5956091492": 20480
+    },
+    "throws": {
+      "5294459475": 3,
+      "8380748172": 1,
+      "7225615867": 2,
+      "8805741665": 3,
+      "5956091492": 1
+    },
+    "name": "🎃 Снежная тыква"
+  },
+  "next_boss_at": 1798915563.438561,
   "settings": {
     "event_enabled": true,
     "boss_enabled": false,
