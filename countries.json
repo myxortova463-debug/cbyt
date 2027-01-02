@@ -5,8 +5,8 @@
     "ideology": "fas",
     "ruler": "@BlockDavidYT",
     "date": "27 декабря 2026",
-    "coins": 3889,
-    "resources": 1625,
+    "coins": 2489,
+    "resources": 1555,
     "pop": 30,
     "buildings": {
       "saw": 4,
@@ -15,9 +15,9 @@
       "farm": 2
     },
     "army": {
-      "inf": 11,
-      "veh": 5,
-      "navy": 6
+      "inf": 12,
+      "veh": 6,
+      "navy": 7
     },
     "regions": [
       "na-16",
@@ -48,10 +48,10 @@
       "m4-3"
     ],
     "pending": [
-      166.37929180197685,
-      12.891792474952013
+      288.1003348620528,
+      21.693731953826216
     ],
-    "updated": 1798912423.3528342,
+    "updated": 1798912823.4409924,
     "era": 2,
     "edited_at": 1798486690.2134843,
     "attacks": [],
@@ -469,21 +469,21 @@
     "ideology": "com",
     "ruler": "@Kyrgy_zstan",
     "date": "2 января 2027",
-    "coins": 3900,
-    "resources": 45,
+    "coins": 3500,
+    "resources": 25,
     "pop": 5,
     "buildings": {},
     "army": {
-      "inf": 11
+      "inf": 15
     },
     "regions": [
       "eu-5"
     ],
     "pending": [
-      0.10552395752072335,
+      0.1143300893008709,
       0.0
     ],
-    "updated": 1798912804.076934,
+    "updated": 1798912810.4813936,
     "dynasty": {
       "n": 1,
       "trait": 3,
