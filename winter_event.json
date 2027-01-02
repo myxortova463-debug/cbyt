@@ -966,6 +966,7 @@
   "settings": {
     "event_enabled": true,
     "boss_enabled": false,
+    "pumpkin_enabled": false,
     "snowballs_enabled": true,
     "mandarins_enabled": true,
     "tree_enabled": true,
@@ -1020,5 +1021,6 @@
     "5": "AgACAgIAAyEFAAT7qT64AAIGiWsigsYyCwfyCMolJhZLnXTW0W2dAAKbI2sbO50RSV7PFiIam4S9AQADAgADeQADPQQ"
   },
   "boss_photo": "AgACAgIAAyEFAAT7qT64AAIGdmsigkaYpVhSNJa6_HE9VU25zbAkAAKHI2sbO50RSZ93wdPfzkQhAQADAgADeQADPQQ",
-  "texts": {}
+  "texts": {},
+  "pumpkin_photo": "AgACAgIAAyEFAAT7qT64AAINbWs5GxWKLl5XtOmlCtFmJe4Y0z0CAAKLJ2sbcNLRSbx2nqY4cNX8AQADAgADdwADPQQ"
 }
