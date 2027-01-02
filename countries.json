@@ -200,15 +200,15 @@
     "ideology": "mon",
     "ruler": "@NestorMVGOFFICIAL",
     "date": "2 января 2027",
-    "coins": 87,
-    "resources": 218,
+    "coins": 25,
+    "resources": 215,
     "pop": 15,
     "buildings": {
       "house": 2,
       "farm": 2
     },
     "army": {
-      "inf": 38
+      "inf": 39
     },
     "regions": [
       "na-19",
@@ -238,10 +238,10 @@
       "eu-14"
     ],
     "pending": [
-      34.167108580648524,
-      2.3544234519004825
+      1.192186007577469,
+      0.6078241906166082
     ],
-    "updated": 1798914999.7368023,
+    "updated": 1798915126.4371717,
     "dynasty": {
       "n": 1,
       "trait": 4,
