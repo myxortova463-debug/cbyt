@@ -49,12 +49,12 @@
       "last_throw": 1797433751.623697
     },
     "5956091492": {
-      "snowballs": 425,
+      "snowballs": 432,
       "mandarins": 71000,
       "damage_level": 11,
       "mandarin_level": 2,
       "tree_level": 5,
-      "last_throw": 1798744670.29433
+      "last_throw": 1798906596.570295
     },
     "8890762352": {
       "snowballs": 39,
@@ -962,11 +962,15 @@
     }
   },
   "boss": {
-    "hp": 250000,
+    "hp": 106640,
     "max_hp": 250000,
     "ends_at": 1798906739.646377,
-    "damage": {},
-    "throws": {},
+    "damage": {
+      "5956091492": 143360
+    },
+    "throws": {
+      "5956091492": 7
+    },
     "name": "🎃 Снежная тыква"
   },
   "next_boss_at": 1798908359.646377,
