@@ -309,19 +309,22 @@
     "ideology": "dem",
     "ruler": "@Oda_KolaYT",
     "date": "2 января 2027",
-    "coins": 2100,
+    "coins": 100,
     "resources": 100,
-    "pop": 5,
-    "buildings": {},
+    "pop": 15,
+    "buildings": {
+      "house": 2,
+      "farm": 1
+    },
     "army": {},
     "regions": [
       "as-16"
     ],
     "pending": [
-      2.531998898650209,
-      0.0
+      2.712270578146974,
+      0.003000941077868144
     ],
-    "updated": 1798910827.478373,
+    "updated": 1798910871.537038,
     "dynasty": {
       "n": 1,
       "trait": 0,
