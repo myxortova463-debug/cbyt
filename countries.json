@@ -195,5 +195,25 @@
       "9": "house",
       "3": "farm"
     }
+  },
+  "8886775242": {
+    "name": "Великая Якутия",
+    "flag": "AgACAgIAAyEFAATZG3fqAAJ55Ws5KocaheIpwpYhH4ZqgJSFuO4pAAKBI2sbRp_ISaK4bKqoHnGMAQADAgADeAADPQQ",
+    "ideology": "rep",
+    "ruler": "@Sacharom10",
+    "date": "2 января 2027",
+    "coins": 5000,
+    "resources": 100,
+    "pop": 5,
+    "buildings": {},
+    "army": {},
+    "regions": [
+      "af-2"
+    ],
+    "pending": [
+      0,
+      0
+    ],
+    "updated": 1798908588.325133
   }
 }
