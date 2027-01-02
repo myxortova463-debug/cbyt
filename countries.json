@@ -5,8 +5,8 @@
     "ideology": "fas",
     "ruler": "@BlockDavidYT",
     "date": "27 декабря 2026",
-    "coins": 639,
-    "resources": 313,
+    "coins": 30473,
+    "resources": 2492,
     "pop": 15,
     "buildings": {
       "saw": 3,
@@ -24,12 +24,21 @@
       "na-3"
     ],
     "pending": [
-      23.319046613243398,
-      1.6088852159844316
+      0.5048852193352165,
+      0.22285077041387436
     ],
-    "updated": 1798486991.0790532,
+    "updated": 1798906210.8799086,
     "era": 2,
     "edited_at": 1798486690.2134843,
-    "attacks": []
+    "attacks": [],
+    "dynasty": {
+      "n": 1,
+      "trait": 1,
+      "born": 1798906172.8607233,
+      "age": 21,
+      "life": 79,
+      "event": 2,
+      "next": 0
+    }
   }
 }
