@@ -5,8 +5,8 @@
     "ideology": "fas",
     "ruler": "@BlockDavidYT",
     "date": "27 декабря 2026",
-    "coins": 16889,
-    "resources": 2087,
+    "coins": 16589,
+    "resources": 1987,
     "pop": 30,
     "buildings": {
       "saw": 4,
@@ -73,7 +73,17 @@
     },
     "happy": -5,
     "spy_at": 1798907476.9657252,
-    "convoys": [],
+    "convoys": [
+      {
+        "id": "1798910634",
+        "to": "8776787920",
+        "res": 100,
+        "escort": true,
+        "start": 1798910634.8274791,
+        "end": 1798910934.8274791,
+        "chat": -1003642456042
+      }
+    ],
     "truce": {
       "8504065900": 1798996902.421233
     }
